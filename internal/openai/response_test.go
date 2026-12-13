@@ -170,7 +170,7 @@ func TestUsageAddsUpToOpenAIsInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := res.Usage.anthropic()
+	a := anthropicOf(res.Usage)
 	if a.InputTokens+a.CacheReadInputTokens+a.CacheCreationInputTokens != 50000 {
 		t.Errorf("Anthropic's fields add up to %d, want 50000: %+v", a.InputTokens+a.CacheReadInputTokens+a.CacheCreationInputTokens, a)
 	}
