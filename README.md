@@ -227,6 +227,12 @@ The tests run offline against fake servers.
 real traffic, and the rules that keep Janus safe to change. Report security
 problems as [SECURITY.md](SECURITY.md) describes.
 
+## Privacy
+
+Janus has no telemetry and sends nothing to its author.
+[PRIVACY.md](PRIVACY.md) says what it reads, where it sends it, what it
+keeps on your disk, and how to delete it.
+
 ## License
 
 [MIT](LICENSE)
