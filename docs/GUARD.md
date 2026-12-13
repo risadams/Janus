@@ -367,6 +367,41 @@ The secrets are invented, and what the test proves is bounded by what the
 detectors and the policy recognise: it shows that nothing recognised gets
 past on any route, not that everything is recognised.
 
+The Codex CLI has its own, in `internal/codex/guard_test.go`: a turn
+seeded with the same secrets goes down both of the CLI's paths, and every
+byte the stand-in for OpenAI receives is read. Its answer repeats each
+placeholder in prose and in a shell call, and the test requires the CLI
+to get every secret back.
+
+## The Codex CLI
+
+The guard reads the Codex CLI's requests as it reads Claude Code's, with
+one difference in approach. Rather than a list of the fields that carry
+your text, which a new kind of item would slip past, it reads every
+string in the request, each with its key, apart from what is never
+yours: an item's ids, OpenAI's encrypted reasoning, images and files,
+and the CLI's client metadata. A call's arguments are read key by key.
+
+In the answer, secrets are put back in the streamed text, a call's
+arguments, and a custom tool's input, however the stream cuts them, and
+in the events that carry each item whole, which are what the CLI acts on.
+A placeholder Janus did not issue, or one cut off, in a tool call stops
+the answer with a failed response, so the CLI runs nothing with it; in
+prose it is left as the model wrote it.
+
+It fails closed. A request it cannot read is refused with a `janus:`
+error: one that is not JSON, is nested more than 64 deep, is over 32 MB,
+or is compressed. A ChatGPT sign-in compresses its requests with zstd by
+default, which Janus cannot read; run the CLI with
+`-c features.enable_request_compression=false`. An answer OpenAI
+compresses cannot have its secrets put back, and is withheld.
+
+What it does not cover yet: local-only content. The policy reads Claude
+Code's tool calls to tell what was read from a protected file, and the
+Codex CLI's tools are different, so with `guard.localOnly`, or a
+`guard.keepFrom` for `openai`, Janus sends none of the Codex CLI's
+traffic rather than send it unchecked.
+
 ## Local-only content
 
 Detectors go by what content looks like. The local-only policy goes by

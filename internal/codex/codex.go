@@ -16,10 +16,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/risadams/janus/internal/guard"
 	"github.com/risadams/janus/internal/proxy"
 	"github.com/risadams/janus/internal/responses"
 	"github.com/risadams/janus/internal/route"
@@ -48,9 +50,14 @@ type Options struct {
 	KeepBodies bool
 	// Done is called once per request, after the response has ended.
 	Done func(proxy.Exchange)
+	// Redactor, when set, is the guard: each request's secrets are
+	// replaced before it is sent, and put back in the answer (#390). A
+	// request it cannot check, such as one with a compressed body, is
+	// refused.
+	Redactor *guard.Redactor
 	// Refuse, when set, refuses every request with this message, sending
-	// nothing. The guard fails closed: while it is on and cannot yet read
-	// the Codex CLI's traffic (#390), none of it is sent.
+	// nothing: the guard fails closed when asked to keep back what it
+	// cannot yet find in the Codex CLI's traffic.
 	Refuse string
 }
 
@@ -88,6 +95,7 @@ func Handler(opts Options) http.Handler {
 			KeepBodies: opts.KeepBodies,
 			// The ledger reads each request's body to classify it (#389).
 			KeepRequests: true,
+			Screen:       screen(opts.Redactor),
 			ErrorBody:    ErrorBody,
 			Done: func(ex proxy.Exchange) {
 				ex.RequestBody = withoutInstallationID(ex.RequestBody)
@@ -123,6 +131,31 @@ func Handler(opts Options) http.Handler {
 			toChatGPT.ServeHTTP(w, r)
 		}
 	})
+}
+
+// screen is the guard for the Codex CLI's traffic, or nil with the guard
+// off. Every request with a body is checked: a turn, a compaction, a
+// memory summary. A body Janus cannot read is refused, never sent
+// unchecked.
+func screen(redactor *guard.Redactor) *proxy.Screen {
+	if redactor == nil {
+		return nil
+	}
+	return &proxy.Screen{
+		Applies: func(r *http.Request) bool {
+			return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+		},
+		Unreadable: func(r *http.Request) string {
+			if encoding := r.Header.Get("Content-Encoding"); responses.Opaque(encoding) {
+				return "the guard is on, and this request's body is compressed (" + encoding + "), so it cannot be checked for secrets. " +
+					"Run the Codex CLI with -c features.enable_request_compression=false"
+			}
+			return ""
+		},
+		Redact:      redactor.RedactResponses,
+		Restore:     func(rd *guard.Redaction, body io.ReadCloser) proxy.Restoring { return rd.RestoreResponses(body) },
+		RestoreJSON: func(rd *guard.Redaction, body []byte) ([]byte, int, error) { return rd.RestoreResponsesJSON(body) },
+	}
 }
 
 // upgrade reports whether r asks to become a WebSocket.

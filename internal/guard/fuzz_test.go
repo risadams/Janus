@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"bytes"
 	"io"
 	"strings"
 	"testing"
@@ -69,6 +70,82 @@ func FuzzRestoreAnyCut(f *testing.F) {
 		}
 		if strings.Contains(string(out), placeholderPrefix) {
 			t.Fatalf("a placeholder reached the client: %s", out)
+		}
+	})
+}
+
+// However a Responses answer's text and a call's arguments are cut into
+// deltas, and however the stream is read, the Codex CLI gets the secret
+// back whole in both, in the deltas and in the done events alike.
+func FuzzRestoreResponsesAnyCut(f *testing.F) {
+	f.Add("Use ", " for the deploy.", uint8(3), uint8(9), uint8(2), false)
+	f.Add("", "", uint8(0), uint8(0), uint8(0), true)
+	f.Add("a\n\"quoted\"\\", " é ✓", uint8(200), uint8(1), uint8(17), true)
+	f.Fuzz(func(t *testing.T, before, after string, cut1, cut2, readSize uint8, twice bool) {
+		if strings.Contains(strings.ToUpper(before+after), placeholderPrefix[:6]) || !utf8.ValidString(before) || !utf8.ValidString(after) {
+			return // as in FuzzRestoreAnyCut
+		}
+		secret := `Zq"8\Lp` + "q7Rz2Lp9XvB4"
+		rd, token := codexRedaction(t, secret)
+		full := before + token + after
+		if twice {
+			full += token
+		}
+		want := strings.ReplaceAll(full, token, secret)
+		args := string(encodeString(full))
+		wantArgs := string(encodeString(want))
+
+		cutAt := func(s string, c uint8) int {
+			at := int(c) % (len(s) + 1)
+			for at > 0 && at < len(s) && !utf8.RuneStart(s[at]) {
+				at--
+			}
+			return at
+		}
+		a, b := cutAt(full, cut1), cutAt(args, cut2)
+		var src io.Reader = strings.NewReader(responsesStream([]string{full[:a], full[a:]}, []string{args[:b], args[b:]}))
+		if readSize%4 == 0 {
+			src = iotest.OneByteReader(src)
+		} else {
+			src = iotest.HalfReader(src)
+		}
+		out, err := io.ReadAll(rd.RestoreResponses(io.NopCloser(src)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := readResponses(t, string(out))
+		if got.failed || got.deltaText != want || got.doneText != want || got.deltaArgs != wantArgs || got.doneArgs != wantArgs {
+			t.Fatalf("text %q / %q, arguments %q / %q, failed %v; want %q and %q", got.deltaText, got.doneText, got.deltaArgs, got.doneArgs, got.failed, want, wantArgs)
+		}
+	})
+}
+
+// Whatever the Codex CLI sends, the guard either refuses it or sends it
+// with no known secret left in any text it carries.
+func FuzzRedactResponses(f *testing.F) {
+	secret := "Zq8Lp" + "q7Rz2Lp9XvB4"
+	for _, seed := range []string{
+		`{"input":"the key: ` + secret + `"}`,
+		`{"instructions":"x","input":[{"type":"function_call","arguments":"{\"t\":\"` + secret + `\"}"}]}`,
+		`{"input":[{"type":"message","content":[{"type":"input_text","text":"` + secret + `"}]}],"client_metadata":{"k":"` + secret + `"}}`,
+		`{"input":"Z` + secret[1:] + `"}`,
+		`[]`, `{}`, ``, `{"a":`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		r := NewRedactor(&Detector{})
+		r.known[secret] = "test"
+		rd, err := r.RedactResponses(body)
+		if err != nil {
+			return
+		}
+		var all strings.Builder
+		if err := responsesTexts(rd.Body, func(_, text string) { all.WriteString(text) }); err != nil && len(bytes.TrimSpace(rd.Body)) > 0 {
+			t.Fatalf("what is sent does not read: %v", err)
+		}
+		if strings.Contains(all.String(), secret) {
+			t.Fatalf("the secret is still in the text of %q", rd.Body)
 		}
 	})
 }

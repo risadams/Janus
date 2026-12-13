@@ -176,9 +176,16 @@ official client; if ChatGPT refuses relayed requests, use an API key.
 
 The Codex CLI's key or ChatGPT token goes to OpenAI untouched and is
 never logged or captured. Captures also leave out its account,
-organization, project, and installation identifiers. While
-`features.guard` is on, Janus refuses the Codex CLI's traffic, since the
-guard cannot check it yet. Nothing is sent until you turn the guard off
+organization, project, and installation identifiers.
+
+The guard covers the Codex CLI as it does Claude Code: `features.guard`
+reports the secrets in what it sends, and `guard.redact` replaces them
+and puts them back in the answer ([the guard](GUARD.md#the-codex-cli)).
+With the guard on, a ChatGPT sign-in's compressed requests are refused,
+since they cannot be checked; run the CLI with
+`-c features.enable_request_compression=false`. The guard cannot yet find
+local-only content in the Codex CLI's traffic, so with `guard.localOnly`,
+or a `guard.keepFrom` for `openai`, none of it is sent
 ([what Janus changes](WHAT-JANUS-CHANGES.md#the-codex-clis-traffic)).
 
 ## Logs
