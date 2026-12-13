@@ -373,7 +373,8 @@ func codexRequest(ex proxy.Exchange) *responses.Request {
 // CLI (#389, #391): its version and class, what it asked for, and the
 // limits its answer reported, from the headers of whichever upstream it
 // went to: OpenAI's per-minute limits for an API key, a ChatGPT plan's for
-// a sign-in.
+// a sign-in. A turn a local model stood in for (#392) is marked as Claude
+// Code's are, by its backend and its attempt.
 func codexRecord(rec *Record, ex proxy.Exchange, rest string) {
 	req := codexRequest(ex)
 	rec.CodexCLI = route.CodexVersion(ex.Header)
@@ -383,14 +384,23 @@ func codexRecord(rec *Record, ex proxy.Exchange, rest string) {
 		model = req.Model()
 		if rest == "/responses" {
 			rec.Request = &Request{Model: model, Stream: req.Stream(), Bytes: len(ex.RequestBody), Messages: len(req.Input()), Tools: len(req.Tools())}
+			if t := ex.Translation; t != nil {
+				rec.Request.Dropped = t.Dropped // what a local model was not sent (#392)
+			}
 		}
 	}
+	// When the local model stood in, the upstream's refusal is still the
+	// latest word on the limits.
+	from, header := ex.Backend, ex.ResponseHeader
+	if a := ex.Attempt; ex.Backend == "local" && a != nil {
+		from, header = a.Backend, a.ResponseHeader
+	}
 	rec.Quota = nil
-	switch ex.Backend {
+	switch from {
 	case "openai":
-		rec.Quota = openai.QuotaFrom(ex.ResponseHeader, ex.Start.Add(ex.Duration), model)
+		rec.Quota = openai.QuotaFrom(header, ex.Start.Add(ex.Duration), model)
 	case "chatgpt":
-		rec.Quota = openai.ChatGPTQuotaFrom(ex.ResponseHeader)
+		rec.Quota = openai.ChatGPTQuotaFrom(header)
 	}
 }
 

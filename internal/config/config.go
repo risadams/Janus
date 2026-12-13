@@ -848,10 +848,20 @@ func (c Config) Validate() error {
 			if rule.Class != "" && !slices.Contains(CodexClasses, rule.Class) {
 				errs = append(errs, fmt.Errorf("%s.class %q is not one of the Codex CLI's: %s", where, rule.Class, strings.Join(CodexClasses, ", ")))
 			}
-			// Janus passes the Codex CLI's requests to OpenAI and nowhere
-			// else until LM Studio can stand in for it (#392).
-			if rule.Route != "upstream" || len(rule.Fallback) > 0 {
-				errs = append(errs, fmt.Errorf(`%s is for the Codex CLI, whose requests go only to OpenAI for now; set "route": "upstream" and leave fallback out`, where))
+			// The Codex CLI's requests go to its own upstream, OpenAI's or
+			// ChatGPT's, and only local models can stand in for it
+			// (#392): the CLI's upstream is already OpenAI, and Claude
+			// does not speak its API.
+			if rule.Route != "upstream" {
+				errs = append(errs, fmt.Errorf(`%s is for the Codex CLI, whose requests go to its own upstream first; set "route": "upstream", and list local models after "upstream" in fallback to stand in for it`, where))
+			}
+			for i, name := range rule.Fallback {
+				if _, local := c.Local.Models[name]; i > 0 && !local {
+					errs = append(errs, fmt.Errorf("%s.fallback[%d] %q is not an entry of local.models; only local models can stand in for the Codex CLI's upstream", where, i, name))
+				}
+			}
+			if rule.Strict || rule.MaxUSD != 0 || len(rule.IfUsageAbove) > 0 {
+				errs = append(errs, fmt.Errorf("%s is for the Codex CLI, which strict, maxUsd, and ifUsageAbove do not apply to; leave them out", where))
 			}
 		default:
 			errs = append(errs, fmt.Errorf("%s.client %q is not one of %s, %s", where, rule.Client, ClientClaudeCode, ClientCodex))

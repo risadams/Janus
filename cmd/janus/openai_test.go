@@ -211,7 +211,7 @@ func TestTheCodexCLIsTrafficIsRefusedWhenTheGuardCannotCheckWhatItIsAskedTo(t *t
 		if cfg.Guard.Redact {
 			redactor = guard.NewRedactor(newDetector(cfg)) // as main builds it
 		}
-		newCodex(cfg, redactor, false, nil).ServeHTTP(w,
+		newCodex(cfg, nil, redactor, false, nil).ServeHTTP(w,
 			httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
 		return w
 	}

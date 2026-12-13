@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/risadams/janus/internal/config"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -161,4 +163,14 @@ func TestRouteExplainsOverrideAndStandIn(t *testing.T) {
 
 	out, _ = explain(t, lms.URL, true, []map[string]any{{"name": "main", "class": "main", "route": "upstream", "fallback": []string{"upstream", "janus-local"}}}, mainBody)
 	wantLines(t, out, "rule main: upstream, or qwen/qwen3.8-27b if Claude cannot answer", "if Claude cannot answer (unreachable, rate limited, overloaded, failing),", "the next on the rule's list answers instead")
+}
+
+func TestTheBannerSaysACodexRulesStandInIsForItsOwnUpstream(t *testing.T) {
+	cfg := testConfigWithRules()
+	cfg.Routing = []config.Rule{{Name: "codex", Client: config.ClientCodex, Route: "upstream", Fallback: []string{"upstream", "janus-local"}}}
+	lines := routingSummary(cfg)
+	want := "rule codex: client codex -> upstream, or local qwen/qwen3.8-27b if its upstream cannot answer"
+	if !slices.Contains(lines, want) {
+		t.Errorf("summary:\n%s\nwant a line:\n%s", strings.Join(lines, "\n"), want)
+	}
 }

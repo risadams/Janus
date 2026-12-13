@@ -351,10 +351,34 @@ The classes:
 The Codex CLI's classes, for a rule with `"client": "codex"`, are `main`,
 `subagent`, `compaction`, `review` (the `/review` command), `safety` (its
 automatic approval reviewer), `memory`, `models`, `prewarm`, and
-`unknown`; [the ledger](LEDGER.md#class) says how each is told. For now
-Janus sends the Codex CLI's requests only to OpenAI, so a rule for it
-must have `"route": "upstream"` and no `fallback`. Sending them to
-LM Studio comes later in v0.10.0.
+`unknown`; [the ledger](LEDGER.md#class) says how each is told.
+
+The Codex CLI's requests go to its own upstream, OpenAI's API or
+ChatGPT's, so a rule for it has `"route": "upstream"`. With `features.route`
+on, its `fallback` can list local models after `"upstream"`, to stand in
+when the upstream cannot answer:
+
+```json
+"routing": [
+  {"client": "codex", "route": "upstream", "fallback": ["upstream", "qwen"]}
+]
+```
+
+The upstream is left as Claude is (#150): at once for a limit whose reset
+is a minute or more away, from `Retry-After`, OpenAI's
+`x-ratelimit-reset-*`, or a ChatGPT plan's `x-codex-*-reset-at`; otherwise
+on the third failure within two minutes, the CLI retrying the ones
+before. A limit is remembered until it resets, across restarts, and until
+then every Codex CLI session goes straight to the local model. These
+limits are kept apart from Claude Code's: the CLI's account need not be
+the one in `openai.key`.
+
+LM Studio answers at its own `/v1/responses`. A conversation too large for
+the model's context is not cut to fit, as Claude Code's is: the model is
+passed over. Only local models can stand in, and `strict`, `maxUsd`, and
+`ifUsageAbove` do not apply to a rule for the Codex CLI. What Janus
+changes on the way is in
+[what Janus changes](WHAT-JANUS-CHANGES.md#the-codex-clis-traffic).
 
 **A rule never fails a request.** If a rule sends a request local and the
 local model cannot take it, the request goes to Claude instead and the

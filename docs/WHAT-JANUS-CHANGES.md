@@ -200,6 +200,31 @@ only. The Markdown render redacts the `Authorization`, `ChatGPT-Account-ID`,
 headers. `internal/codex/codex_test.go` sends ten kinds of request through
 Janus and directly, and compares bytes.
 
+### When LM Studio stands in
+
+With a routing rule that lists a local model for the Codex CLI
+([configuration](CONFIG.md#routing-rules)), Janus reads each of its turns whole
+before sending it, so that it can send it again to LM Studio if the
+upstream cannot answer. The bytes sent upstream are the same, but they go
+with a `Content-Length` where the CLI may have streamed them. What
+LM Studio is sent, at its `/v1/responses`, is changed:
+
+- the model is the local model's;
+- each custom tool, such as `apply_patch`, which takes free text, is sent
+  as a function tool taking one string, `input`, with any grammar its
+  text must follow added to its description; its calls in the history are
+  sent as function calls, and the model's calls come back to the CLI as the
+  custom tool calls it offered;
+- every other kind of tool but a function, such as `web_search`, is left
+  out, and the ledger names it in `request.dropped`;
+- `client_metadata`, which holds the CLI's installation id, is left out,
+  with the `Authorization`, `ChatGPT-Account-ID`, `OpenAI-Organization`,
+  `OpenAI-Project`, and `x-codex-installation-id` headers.
+
+The rest of the request goes as the CLI sent it, and LM Studio's answer
+comes back as it sent it but for those calls. Like any local answer, it
+is not guarded: it does not leave the machines you run.
+
 ## When Janus answers instead of a backend
 
 Janus writes the response itself, as an error in Anthropic's format with a
