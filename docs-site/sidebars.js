@@ -37,6 +37,7 @@ const sidebars = {
         { type: 'doc', id: 'recipes/pace', label: 'Move work local before a limit' },
         { type: 'doc', id: 'recipes/privacy', label: 'Keep secrets and files in' },
         { type: 'doc', id: 'recipes/workers', label: 'Hand reading to the local model' },
+        { type: 'doc', id: 'recipes/codex', label: 'The Codex CLI through Janus' },
       ],
     },
     {

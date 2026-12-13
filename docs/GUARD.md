@@ -375,7 +375,9 @@ to get every secret back.
 
 ## The Codex CLI
 
-The guard reads the Codex CLI's requests as it reads Claude Code's, with
+The guard covers the Codex CLI started with `janus codex`
+([the recipe](recipes/codex.md)), with the same settings as Claude Code.
+It reads the Codex CLI's requests as it reads Claude Code's, with
 one difference in approach. Rather than a list of the fields that carry
 your text, which a new kind of item would slip past, it reads every
 string in the request, each with its key, apart from what is never
@@ -392,8 +394,9 @@ prose it is left as the model wrote it.
 It fails closed. A request it cannot read is refused with a `janus:`
 error: one that is not JSON, is nested more than 64 deep, is over 32 MB,
 or is compressed. A ChatGPT sign-in compresses its requests with zstd by
-default, which Janus cannot read; `janus codex` turns that off, and a CLI
-started another way needs `-c features.enable_request_compression=false`. An answer OpenAI
+default, which Janus cannot read; `janus codex` turns that off, and a
+CLI started another way needs
+`-c features.enable_request_compression=false`. An answer OpenAI
 compresses cannot have its secrets put back, and is withheld.
 
 When LM Studio stands in for the Codex CLI's upstream

@@ -158,6 +158,20 @@ janus audit -verify
 shows what went to Anthropic and re-reads what was sent to check it.
 [The privacy recipe](recipes/privacy.md) goes through it.
 
+## 7. The Codex CLI too
+
+If you also use OpenAI's Codex CLI, run it through the same Janus:
+
+```bash
+janus codex
+```
+
+It keeps its own login and its own upstream; Janus adds its turns to the
+ledger, and the guard covers them. A conversation stays with the client
+it started in: Janus does not move one between Claude Code and the Codex
+CLI. [The recipe](recipes/codex.md) has the rest, including the setting
+a ChatGPT sign-in needs.
+
 ## Where next
 
 | To | Read |
@@ -167,6 +181,7 @@ shows what went to Anthropic and re-reads what was sent to check it.
 | Keep working when Claude is down | [Recipe: outages](recipes/outage.md) |
 | Keep secrets and files from leaving | [Recipe: privacy](recipes/privacy.md) |
 | Have Claude hand reading to the local model | [Recipe: workers](recipes/workers.md) |
+| Run the Codex CLI through Janus | [Recipe: the Codex CLI](recipes/codex.md) |
 | Know exactly what Janus changes | [What Janus changes](WHAT-JANUS-CHANGES.md) |
 | Install, configure, and use Janus in detail | [User guide](guide/README.md) |
 | Fix something | [Troubleshooting](TROUBLESHOOTING.md) |

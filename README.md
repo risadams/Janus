@@ -155,6 +155,7 @@ Everything except the ledger is off until you switch it on in
 | Providers | a rule's `fallback` list, `openai` | Sends a rule's requests to Claude, OpenAI, or a local model, in the order given, moving down the list when one cannot answer | [Providers](docs/recipes/providers.md) |
 | Outage stand-in | a rule's `fallback` list | The local model answers when Claude cannot. Janus loads it if needed, and cuts a conversation too long for it down to its start and latest turns | [Outage](docs/recipes/outage.md) |
 | Guard | `features.guard`, `guard.redact`, `guard.localOnly` | Finds secrets and swaps them for placeholders; keeps named files and markers away from Anthropic | [Guard](docs/GUARD.md), [privacy](docs/recipes/privacy.md) |
+| The Codex CLI | `janus codex`, `codex` | Runs OpenAI's Codex CLI through Janus: its turns in the ledger, the guard on what it sends, and a local model when its upstream cannot answer | [Codex CLI](docs/recipes/codex.md) |
 | Worker tools | `janus mcp` | Lets Claude hand file reading to the local model, and fetch the originals of digested output | [Workers](docs/recipes/workers.md) |
 | Compression | `features.compress` | Replaces large tool results with digests written by the local model. Off by default, because it saved about 1.5% when measured | [Config](docs/CONFIG.md#compression), [evaluation](docs/research/digest.md) |
 

@@ -41,6 +41,7 @@ minutes.
 | Move work local before a usage limit runs out | [Recipe: pacing](../recipes/pace.md) |
 | Keep secrets and files from leaving | [Recipe: privacy](../recipes/privacy.md), [the guard](../GUARD.md) |
 | Hand file reading to the local model | [Recipe: workers](../recipes/workers.md) |
+| Run the Codex CLI through Janus | [Recipe: the Codex CLI](../recipes/codex.md) |
 | Understand every figure Janus records | [The ledger](../LEDGER.md) |
 | Know exactly what Janus changes in a request | [What Janus changes](../WHAT-JANUS-CHANGES.md) |
 | Know what Janus protects against, and what it doesn't | [Threat model](../THREAT-MODEL.md) |

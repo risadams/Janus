@@ -152,7 +152,9 @@ key, so a wrong key shows up only when OpenAI refuses it.
 
 Janus passes OpenAI's Codex CLI's traffic through, unchanged, when the CLI
 is pointed at one of two paths on it. `janus codex` does that: run it in
-place of `codex`, with the same arguments.
+place of `codex`, with the same arguments. [The recipe](recipes/codex.md)
+walks through it. The CLI's conversations stay its own: Janus does not
+move a conversation between Claude Code and the Codex CLI.
 
 ```bash
 janus codex                      # the Codex CLI, through janus
