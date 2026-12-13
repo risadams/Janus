@@ -251,6 +251,21 @@ func TestValidate(t *testing.T) {
 		{"codex chatgpt is janus itself", func(c *Config) {
 			c.Codex.ChatGPTBaseURL = "http://127.0.0.1:8787/chatgpt/backend-api/codex"
 		}, `codex.chatgptBaseUrl "http://127.0.0.1:8787/chatgpt/backend-api/codex" is janus's own listen address`},
+		{"a rule for the Codex CLI's reviews", func(c *Config) {
+			c.Routing = []Rule{{Client: "codex", Class: "review", Route: "upstream"}}
+		}, ""},
+		{"a Codex CLI rule naming one of Claude Code's classes", func(c *Config) {
+			c.Routing = []Rule{{Client: "codex", Class: "status", Route: "upstream"}}
+		}, `routing[0].class "status" is not one of the Codex CLI's`},
+		{"a Claude Code rule naming one of the Codex CLI's classes", func(c *Config) {
+			c.Routing = []Rule{{Class: "review", Route: "upstream"}}
+		}, `routing[0].class "review" is not one of main`},
+		{"a Codex CLI rule sending it to LM Studio", func(c *Config) {
+			c.Routing = []Rule{{Client: "codex", Route: "local", Local: "janus-local"}}
+		}, "go only to OpenAI for now"},
+		{"a client Janus does not know", func(c *Config) {
+			c.Routing = []Rule{{Client: "aider", Route: "upstream"}}
+		}, `routing[0].client "aider" is not one of claude-code, codex`},
 		{"openai model left empty", func(c *Config) {
 			c.OpenAI = OpenAI{Key: "env:OPENAI_API_KEY", Models: map[string]string{"opus": ""}}
 		}, "openai.models has an entry"},

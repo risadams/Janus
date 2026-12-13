@@ -23,10 +23,5 @@ func ClaudeCodeVersion(header http.Header) string {
 		return ""
 	}
 	v, _, _ := strings.Cut(rest, " ")
-	// Only a plain version is kept: the ledger is no place for whatever
-	// else a User-Agent might carry.
-	if v == "" || len(v) > 32 || strings.Trim(v, "0123456789.") != "" {
-		return ""
-	}
-	return v
+	return plainVersion(v)
 }

@@ -118,6 +118,8 @@ used to; `janus stats` says how many, and `-json` has them as
 | `session` | string | Claude Code's session id, from `X-Claude-Code-Session-Id`. Omitted if absent. |
 | `agent` | string | Claude Code's subagent id, from `X-Claude-Code-Agent-Id`. Omitted for the main loop. |
 | `claude_code` | string | The Claude Code release that sent the request, such as `2.1.301`, from its `User-Agent`; `janus doctor` warns when it is outside the releases Janus was tested with. Omitted for other clients, and in records written by a Janus older than v0.9.0-rc.17. |
+| `client` | string | The client that sent the request: `claude-code` for anything speaking the Anthropic API, `codex` for the Codex CLI. Omitted in records written by a Janus older than v0.10.0, which were all Claude Code's. |
+| `codex_cli` | string | The Codex CLI release that sent the request, such as `0.163.0`, from its `version` header. Omitted for other clients. |
 | `method`, `path` | string | The request line |
 | `class` | string | What kind of request it was; see [classes](#class) |
 | `route` | string | Where the request was sent: `upstream`, `openai`, `local`, or `shadow` for a shadow run |
@@ -160,6 +162,22 @@ used to; `janus stats` says how many, and `-json` has them as
 | `token_count` | `POST /v1/messages/count_tokens` |
 | `connectivity` | A connectivity check |
 | `unknown` | None of the above |
+
+The Codex CLI's requests (`client` `codex`) are told apart by their path,
+the `x-openai-subagent` header, and the `request_kind` the CLI puts in its
+client metadata:
+
+| Value | The request |
+| --- | --- |
+| `main` | A turn of the main thread (`request_kind` `turn`) |
+| `subagent` | An agent the main thread started (`x-openai-subagent` `collab_spawn`, or any label not below) |
+| `compaction` | A summary of the conversation to replace it (`request_kind` `compaction`, or `x-openai-subagent` `compact`) |
+| `review` | The `/review` command's reviewer |
+| `safety` | The automatic approval reviewer (`x-openai-subagent` `guardian`) |
+| `memory` | The memory feature: `/memories/trace_summarize`, `request_kind` `memory`, or `x-openai-subagent` `memory_consolidation` |
+| `models` | `GET /models` |
+| `prewarm` | The prompt sent ahead of a turn to warm OpenAI's cache (`request_kind` `prewarm`) |
+| `unknown` | None of the above, including a turn whose body is compressed (a ChatGPT sign-in compresses with zstd) and says nothing in its headers |
 
 ### `quota`
 

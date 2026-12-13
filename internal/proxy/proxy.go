@@ -100,7 +100,7 @@ type Exchange struct {
 	LocalCause string
 
 	// RequestBody is kept for Messages requests always, and for everything
-	// else only when Options.KeepBodies is set. ResponseBody is kept only
+	// else only when Options.KeepBodies or KeepRequests is set. ResponseBody is kept only
 	// with KeepBodies; it is decompressed where janus can do that, and
 	// otherwise the bytes as they arrived. When janus answered with an
 	// error of its own, it is that error. Either may be cut short at
@@ -234,6 +234,10 @@ type Options struct {
 	// bodies, for capture logging. Off, only Messages request bodies are
 	// kept, which the ledger needs.
 	KeepBodies bool
+	// KeepRequests makes every Exchange carry its request body, as a
+	// Messages request's always is, without the response's: what the
+	// ledger needs to classify a request that is not a Messages request.
+	KeepRequests bool
 	// Itself answers a request whose plan's backend is backend.Nowhere:
 	// with no upstream, janus answers Claude Code's connectivity checks
 	// and the like itself, and refuses the rest. body is the request's,
@@ -745,7 +749,7 @@ func New(opts Options) http.Handler {
 					state.withhold = true
 				}
 			}
-		case state.keep && r.Body != nil:
+		case (state.keep || opts.KeepRequests) && r.Body != nil:
 			requestBody = &cappedBuffer{limit: maxKept}
 			r.Body = &teeBody{ReadCloser: r.Body, copy: requestBody}
 		}

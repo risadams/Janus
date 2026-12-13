@@ -287,6 +287,17 @@ type OpenAI struct {
 	ContextTokens map[string]int `json:"contextTokens,omitempty"`
 }
 
+// The clients a routing rule can be for; route.ClientClaudeCode and
+// route.ClientCodex name the same.
+const (
+	ClientClaudeCode = "claude-code"
+	ClientCodex      = "codex"
+)
+
+// CodexClasses are the classes a rule for the Codex CLI may name; the
+// same as route.CodexClasses.
+var CodexClasses = []string{"main", "subagent", "compaction", "review", "safety", "memory", "models", "prewarm", "unknown"}
+
 // DefaultOpenAIURL is the OpenAI API.
 const DefaultOpenAIURL = "https://api.openai.com"
 
@@ -385,7 +396,12 @@ const DefaultMaxConcurrent = 1
 type Rule struct {
 	// Name identifies the rule in the ledger. Optional.
 	Name string `json:"name,omitempty"`
-	// Class is the request class: main, subagent, status, or unknown.
+	// Client is the client whose requests the rule is for: "claude-code",
+	// the default, or "codex" for the Codex CLI (#389). A rule without one
+	// is Claude Code's, as every rule was before the Codex CLI.
+	Client string `json:"client,omitempty"`
+	// Class is the request class: for Claude Code main, subagent, status,
+	// safety, or unknown; for the Codex CLI one of CodexClasses.
 	Class string `json:"class,omitempty"`
 	// Model is the model the client asked for.
 	Model string `json:"model,omitempty"`
@@ -457,6 +473,9 @@ func (c Config) checkUpstreamOff() []error {
 		errs = append(errs, errors.New(`upstream.off needs features.route on and a routing rule to send requests somewhere else, such as {"fallback": ["openai"]}`))
 	}
 	for i, rule := range c.Routing {
+		if rule.Client == ClientCodex {
+			continue // the Codex CLI's requests never go to Claude
+		}
 		where := fmt.Sprintf("routing[%d]", i)
 		escalates := (rule.Route == "local" || rule.Route == "local-then-escalate") && len(rule.Fallback) > 0
 		if rule.Route != "" && !escalates {
@@ -818,10 +837,24 @@ func (c Config) Validate() error {
 		if rule.Name != "" {
 			where += fmt.Sprintf(" (%s)", rule.Name)
 		}
-		switch rule.Class {
-		case "", "main", "subagent", "status", "safety", "unknown":
+		switch rule.Client {
+		case "", ClientClaudeCode:
+			switch rule.Class {
+			case "", "main", "subagent", "status", "safety", "unknown":
+			default:
+				errs = append(errs, fmt.Errorf("%s.class %q is not one of main, subagent, status, safety, unknown", where, rule.Class))
+			}
+		case ClientCodex:
+			if rule.Class != "" && !slices.Contains(CodexClasses, rule.Class) {
+				errs = append(errs, fmt.Errorf("%s.class %q is not one of the Codex CLI's: %s", where, rule.Class, strings.Join(CodexClasses, ", ")))
+			}
+			// Janus passes the Codex CLI's requests to OpenAI and nowhere
+			// else until LM Studio can stand in for it (#392).
+			if rule.Route != "upstream" || len(rule.Fallback) > 0 {
+				errs = append(errs, fmt.Errorf(`%s is for the Codex CLI, whose requests go only to OpenAI for now; set "route": "upstream" and leave fallback out`, where))
+			}
 		default:
-			errs = append(errs, fmt.Errorf("%s.class %q is not one of main, subagent, status, safety, unknown", where, rule.Class))
+			errs = append(errs, fmt.Errorf("%s.client %q is not one of %s, %s", where, rule.Client, ClientClaudeCode, ClientCodex))
 		}
 		if rule.MaxTokens < 0 {
 			errs = append(errs, fmt.Errorf("%s.maxTokens is negative; leave it out for no limit", where))

@@ -8,6 +8,7 @@ import (
 	"github.com/risadams/janus/internal/anthropic"
 	"github.com/risadams/janus/internal/openai"
 	"github.com/risadams/janus/internal/proxy"
+	"github.com/risadams/janus/internal/responses"
 	"github.com/risadams/janus/internal/route"
 )
 
@@ -30,6 +31,14 @@ type Record struct {
 	// its User-Agent, so that janus doctor can say when it is newer than
 	// any janus was tested with (#267).
 	ClaudeCode string `json:"claude_code,omitempty"`
+	// Client is the client that sent the request: route.ClientClaudeCode
+	// for anything speaking the Anthropic API, route.ClientCodex for the
+	// Codex CLI (#389). Records from before it was kept have none, and
+	// were all Claude Code's.
+	Client string `json:"client,omitempty"`
+	// CodexCLI is the Codex CLI release that sent the request, from its
+	// version header.
+	CodexCLI string `json:"codex_cli,omitempty"`
 
 	Method string `json:"method"`
 	Path   string `json:"path"`
@@ -347,6 +356,19 @@ type Handback struct {
 	Since       time.Time `json:"since"`
 }
 
+// codexRequest is the Codex CLI's request body, read, or nil when Janus
+// cannot read it: it is compressed, cut short, or not a Responses request.
+func codexRequest(ex proxy.Exchange) *responses.Request {
+	if len(ex.RequestBody) == 0 || ex.RequestTruncated || responses.Opaque(ex.Header.Get("Content-Encoding")) {
+		return nil
+	}
+	req, err := responses.ParseRequest(ex.RequestBody)
+	if err != nil {
+		return nil
+	}
+	return req
+}
+
 // FromExchange builds the record for one proxied request.
 func FromExchange(ex proxy.Exchange) Record {
 	rec := Record{
@@ -356,6 +378,7 @@ func FromExchange(ex proxy.Exchange) Record {
 		Session:    ex.Header.Get("X-Claude-Code-Session-Id"),
 		Agent:      ex.Header.Get("X-Claude-Code-Agent-Id"),
 		ClaudeCode: route.ClaudeCodeVersion(ex.Header),
+		Client:     route.ClientOf(ex.Path),
 		Method:     ex.Method,
 		Path:       ex.Path,
 		Class:      string(route.Classify(ex.Method, ex.Path, ex.Header)),
@@ -373,6 +396,10 @@ func FromExchange(ex proxy.Exchange) Record {
 
 	if rec.Stages == nil {
 		rec.Stages = []string{}
+	}
+	if rest, ok := route.CodexPath(ex.Path); ok {
+		rec.CodexCLI = route.CodexVersion(ex.Header)
+		rec.Class = string(route.ClassifyCodex(ex.Method, rest, ex.Header, codexRequest(ex)))
 	}
 	if route.UpstreamDown(ex.Status) {
 		rec.Limits = Limits(ex.ResponseHeader)

@@ -180,6 +180,8 @@ func TestUpstreamOffNeedsEveryRuleToBeAListWithoutUpstream(t *testing.T) {
 		{"a route", []config.Rule{{Route: "upstream"}}, "routing[0].route is upstream, but upstream.off is set"},
 		{"a list naming upstream", []config.Rule{{Fallback: []string{"openai", "upstream"}}}, "routing[0].fallback names upstream, but upstream.off is set"},
 		{"a list", []config.Rule{{Fallback: []string{"openai"}}}, ""},
+		// The Codex CLI's upstream is OpenAI, so upstream.off is not about it.
+		{"a list and a rule for the Codex CLI", []config.Rule{{Fallback: []string{"openai"}}, {Client: "codex", Route: "upstream"}}, ""},
 	} {
 		cfg := base()
 		cfg.Routing = c.rules

@@ -307,7 +307,8 @@ matches everything.
 
 | Field | Matches when |
 | --- | --- |
-| `class` | The request is `main`, `subagent`, `status`, `safety`, or `unknown`; see the classes below |
+| `client` | The request is from this client: `claude-code`, the default, or `codex` for the Codex CLI. A rule without `client` is Claude Code's. |
+| `class` | The request is `main`, `subagent`, `status`, `safety`, or `unknown`; see the classes below. For the Codex CLI, one of its classes, below. |
 | `model` | The client asked for exactly this model |
 | `maxTokens` | The request is estimated at no more than this many tokens |
 | `tools` | `true`: the request offers tools. `false`: it offers none. |
@@ -339,6 +340,14 @@ The classes:
   lists on other rules, leave it with Claude.
 - Claude Code's start-up quota check and its compaction requests are not
   `main`: only a rule without `class` matches them.
+
+The Codex CLI's classes, for a rule with `"client": "codex"`, are `main`,
+`subagent`, `compaction`, `review` (the `/review` command), `safety` (its
+automatic approval reviewer), `memory`, `models`, `prewarm`, and
+`unknown`; [the ledger](LEDGER.md#class) says how each is told. For now
+Janus sends the Codex CLI's requests only to OpenAI, so a rule for it
+must have `"route": "upstream"` and no `fallback`. Sending them to
+LM Studio comes later in v0.10.0.
 
 **A rule never fails a request.** If a rule sends a request local and the
 local model cannot take it, the request goes to Claude instead and the
