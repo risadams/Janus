@@ -98,6 +98,10 @@ const events = "event: response.created\ndata: {\"type\":\"response.created\",\"
 	"event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\",\"primary\":{\"used_percent\":12}}\n\n" +
 	"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":900,\"output_tokens\":5}}}\n\n"
 
+// privateValues are the made-up credentials and identifiers in apiKey's
+// and signedIn's headers and in turn, none of which may be kept.
+var privateValues = []string{"sk-proj-secret", "eyJchatgpt.token.secret", "acct-secret", "org-secret", "proj_secret", "5b0c1d2e-inst-0001"}
+
 // apiKey is the headers the Codex CLI sends with an API key.
 func apiKey() http.Header {
 	return h("Authorization", "Bearer sk-proj-secret", "Content-Type", "application/json", "Accept", "text/event-stream",
@@ -376,9 +380,9 @@ func TestCapturesAndTheLedgerKeepNoCredentialsOrIdentifiers(t *testing.T) {
 			"the ledger record":          string(rec),
 		}
 		for where, text := range kept {
-			for _, secret := range []string{"sk-proj-secret", "eyJchatgpt.token.secret", "acct-secret", "org-secret", "proj_secret", "5b0c1d2e-inst-0001"} {
-				if strings.Contains(text, secret) {
-					t.Errorf("%s: %s keeps %q", path, where, secret)
+			for _, private := range privateValues {
+				if strings.Contains(text, private) {
+					t.Errorf("%s: %s keeps %q", path, where, private)
 				}
 			}
 		}
@@ -418,6 +422,38 @@ func TestTheInstallationIDIsTakenFromAShortOrMissingEntryToo(t *testing.T) {
 	for _, body := range []string{`{"input":"x"}`, `not json`, ``} {
 		if got := string(withoutInstallationID([]byte(body))); got != body {
 			t.Errorf("%q became %q", body, got)
+		}
+	}
+}
+
+func TestTheLedgerNamesTheCodexCLIAndWhatItAsked(t *testing.T) {
+	upstream := httptest.NewServer(stream(events, nil))
+	defer upstream.Close()
+	exchanges := make(chan proxy.Exchange, 1)
+	// Captures are off: the ledger must still see each request's body.
+	handler := Handler(Options{
+		OpenAI: mustURL(t, upstream.URL+"/v1"), ChatGPT: mustURL(t, upstream.URL+"/backend-api/codex"),
+		SignIn: true, Done: func(ex proxy.Exchange) { exchanges <- ex },
+	})
+	review := apiKey()
+	review.Set("x-openai-subagent", "review")
+	zstd := signedIn()
+	zstd.Set("Content-Encoding", "zstd")
+	for _, c := range []struct {
+		name, path string
+		header     http.Header
+		want       string
+	}{
+		{"a turn", "/openai/v1/responses", apiKey(), "main"},
+		{"a review", "/openai/v1/responses", review, "review"},
+		{"a compressed turn", "/chatgpt/backend-api/codex/responses", zstd, "unknown"},
+	} {
+		if w := send(t, handler, http.MethodPost, c.path, c.header); w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", c.name, w.Code)
+		}
+		rec := ledger.FromExchange(<-exchanges)
+		if rec.Client != "codex" || rec.Class != c.want || rec.CodexCLI != "0.163.0" {
+			t.Errorf("%s: client %q, class %q, version %q; want codex, %s, 0.163.0", c.name, rec.Client, rec.Class, rec.CodexCLI, c.want)
 		}
 	}
 }

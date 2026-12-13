@@ -22,14 +22,13 @@ import (
 
 	"github.com/risadams/janus/internal/proxy"
 	"github.com/risadams/janus/internal/responses"
+	"github.com/risadams/janus/internal/route"
 )
 
-// The paths on Janus the Codex CLI is pointed at. PathChatGPT must end in
-// /backend-api/codex: the CLI takes that ending to mean the Codex backend's
-// own routes, such as its model list, are there.
+// The paths on Janus the Codex CLI is pointed at; see route.CodexOpenAIPath.
 const (
-	PathOpenAI  = "/openai/v1"
-	PathChatGPT = "/chatgpt/backend-api/codex"
+	PathOpenAI  = route.CodexOpenAIPath
+	PathChatGPT = route.CodexChatGPTPath
 )
 
 // Options configures the handler.
@@ -57,7 +56,8 @@ type Options struct {
 
 // Owns reports whether a request's path is one of the Codex CLI's.
 func Owns(path string) bool {
-	return under(path, PathOpenAI) || under(path, PathChatGPT)
+	_, ok := route.CodexPath(path)
+	return ok
 }
 
 func under(path, prefix string) bool {
@@ -86,7 +86,9 @@ func Handler(opts Options) http.Handler {
 		return proxy.New(proxy.Options{
 			Upstream:   &upstream{name: name, prefix: prefix, base: to},
 			KeepBodies: opts.KeepBodies,
-			ErrorBody:  ErrorBody,
+			// The ledger reads each request's body to classify it (#389).
+			KeepRequests: true,
+			ErrorBody:    ErrorBody,
 			Done: func(ex proxy.Exchange) {
 				ex.RequestBody = withoutInstallationID(ex.RequestBody)
 				ex.SentBody = withoutInstallationID(ex.SentBody)

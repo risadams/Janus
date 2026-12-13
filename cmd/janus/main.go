@@ -391,7 +391,7 @@ func newRouter(cfg config.Config, upstream backend.Backend, local *backend.Local
 	rules := make([]route.Rule, len(cfg.Routing))
 	for i, r := range cfg.Routing {
 		rules[i] = route.Rule{
-			Name: r.Name, Class: route.Class(r.Class), Model: r.Model, MaxTokens: r.MaxTokens, Tools: r.Tools,
+			Name: r.Name, Client: r.Client, Class: route.Class(r.Class), Model: r.Model, MaxTokens: r.MaxTokens, Tools: r.Tools,
 			Route: r.Route, Local: models[r.Local], SkipChecks: r.SkipChecks, TrialTimeout: trialTimeout(r),
 			IfUsageAbove: r.IfUsageAbove, Strict: r.Strict, MaxUSD: r.MaxUSD,
 		}
@@ -812,6 +812,9 @@ func routingSummary(cfg config.Config) []string {
 	}
 	for i, r := range cfg.Routing {
 		var conditions []string
+		if r.Client != "" {
+			conditions = append(conditions, "client "+r.Client)
+		}
 		if r.Class != "" {
 			conditions = append(conditions, "class "+r.Class)
 		}

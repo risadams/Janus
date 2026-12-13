@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/risadams/janus/internal/anthropic"
+	"github.com/risadams/janus/internal/responses"
 )
 
 func TestClassify(t *testing.T) {
@@ -124,6 +125,7 @@ func TestRealCapturesAreClassified(t *testing.T) {
 	}
 	pages, _ := filepath.Glob(filepath.Join(dir, "*", "*.md"))
 	counts := map[Class]int{}
+	codex := map[Class]int{}
 	untested := map[string]bool{}
 	for _, page := range pages {
 		if strings.Contains(page, ".shadow.") {
@@ -135,6 +137,25 @@ func TestRealCapturesAreClassified(t *testing.T) {
 		}
 		method, path, header := capturedRequest(string(data))
 		if method == "" {
+			continue
+		}
+		if rest, ok := CodexPath(path); ok {
+			if v := CodexVersion(header); v != "" && !atLeast(TestedCodex.Newest, v) && !untested[v] {
+				untested[v] = true
+				t.Errorf("%s is from Codex CLI %s, newer than TestedCodex.Newest (%s); once this test passes on it, raise Newest", filepath.Base(page), v, TestedCodex.Newest)
+			}
+			var req *responses.Request
+			if body, err := os.ReadFile(strings.TrimSuffix(page, ".md") + ".request.txt"); err == nil && len(body) > 0 && !responses.Opaque(header.Get("Content-Encoding")) {
+				if req, err = responses.ParseRequest(body); err != nil {
+					t.Errorf("%s: %v", filepath.Base(page), err)
+					continue
+				}
+			}
+			class := ClassifyCodex(method, rest, header, req)
+			codex[class]++
+			if class == Unknown && req != nil {
+				t.Errorf("%s: %s %s from the Codex CLI was classified unknown, though its body was read", filepath.Base(page), method, path)
+			}
 			continue
 		}
 		if v := ClaudeCodeVersion(header); v != "" && newerThanTested(v) && !untested[v] {
@@ -159,7 +180,7 @@ func TestRealCapturesAreClassified(t *testing.T) {
 			t.Errorf("%s: %s %s from Claude Code was classified unknown", filepath.Base(page), method, path)
 		}
 	}
-	t.Logf("%d captures: %v", len(pages), counts)
+	t.Logf("%d captures: Claude Code %v, Codex CLI %v", len(pages), counts, codex)
 	if counts[Main] == 0 {
 		t.Error("no main-loop turn among the captures, so the test proves little")
 	}

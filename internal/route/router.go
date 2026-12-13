@@ -52,7 +52,8 @@ const (
 type Rule struct {
 	Name string
 	// Conditions.
-	Class     Class // empty matches any class
+	Client    string // empty is ClientClaudeCode
+	Class     Class  // empty matches any class
 	Model     string
 	MaxTokens int   // zero means no limit
 	Tools     *bool // nil matches either way
@@ -104,6 +105,9 @@ func (p Provider) String() string { return p.Name }
 
 // Facts is what a rule is matched against.
 type Facts struct {
+	// Client is the client that sent the request; empty is
+	// ClientClaudeCode.
+	Client string
 	Class  Class
 	Model  string
 	Tokens int // estimated
@@ -129,6 +133,8 @@ func FactsOf(header http.Header, req *anthropic.Request) Facts {
 // anyClass is set only when there is no Claude to leave it with.
 func (rule Rule) mismatch(f Facts, anyClass bool) string {
 	switch {
+	case clientOrDefault(rule.Client) != clientOrDefault(f.Client):
+		return fmt.Sprintf("the client is %s, not %s", clientOrDefault(f.Client), clientOrDefault(rule.Client))
 	case rule.Class != "" && rule.Class != f.Class:
 		return fmt.Sprintf("class is %s, not %s", f.Class, rule.Class)
 	case rule.Class == "" && f.Class == Safety && !anyClass:
@@ -149,6 +155,15 @@ func (rule Rule) mismatch(f Facts, anyClass bool) string {
 		}
 	}
 	return ""
+}
+
+// clientOrDefault is client, with the empty client read as Claude Code's,
+// as rules and requests were before there was a second.
+func clientOrDefault(client string) string {
+	if client == "" {
+		return ClientClaudeCode
+	}
+	return client
 }
 
 func (rule Rule) label(index int) string {
