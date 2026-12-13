@@ -244,6 +244,10 @@ const (
 	// StageDropThinking is applied on the way upstream, not to the local
 	// model; see RepairForUpstream.
 	StageDropThinking = "drop_unsigned_thinking"
+	// StageDropReasoning is set when a request to a local model leaves out
+	// the thinking blocks carrying OpenAI's reasoning (#410), which only
+	// OpenAI can read.
+	StageDropReasoning = "drop_openai_reasoning"
 )
 
 // Normalize rewrites a Claude Code request into one LM Studio accepts, and
@@ -261,6 +265,9 @@ const (
 //   - tool_reference blocks in tool results, which the Anthropic API
 //     expands after a tool search and LM Studio rejects, become text
 //     naming the tool (#169)
+//   - thinking blocks carrying OpenAI's reasoning in Janus's envelope,
+//     encrypted for OpenAI and of no use to any other model, are left out
+//     (#410)
 //
 // Everything else LM Studio tolerates and is left alone.
 func Normalize(req *anthropic.Request, localModel string) (stages []string, err error) {
@@ -322,7 +329,8 @@ func Normalize(req *anthropic.Request, localModel string) (stages []string, err 
 	if err != nil {
 		return nil, err
 	}
-	if lifted || folded || referenced {
+	carried := dropThinking(messages, janusSignature)
+	if lifted || folded || referenced || carried {
 		req.SetMessages(messages)
 	}
 	if lifted {
@@ -336,6 +344,9 @@ func Normalize(req *anthropic.Request, localModel string) (stages []string, err 
 	}
 	if dropped {
 		stages = append(stages, StageDropDeferred)
+	}
+	if carried {
+		stages = append(stages, StageDropReasoning)
 	}
 	if lifted || dropped {
 		req.SetTools(tools)
@@ -440,7 +451,7 @@ func foldSystem(messages []anthropic.Message) ([]anthropic.Message, bool) {
 }
 
 // RepairForUpstream removes from a request's history the thinking blocks a
-// local model produced, and reports whether it removed any.
+// local model or OpenAI produced, and reports whether it removed any.
 //
 // The Anthropic API signs the thinking blocks it returns and rejects a
 // request that sends one back with a missing or invalid signature
@@ -448,40 +459,58 @@ func foldSystem(messages []anthropic.Message) ([]anthropic.Message, bool) {
 // blocks have no signature, so a conversation that was answered locally
 // for a turn and then goes upstream would fail on them. Thinking is the
 // model's scratch work, not part of what it said or did, and dropping an
-// earlier turn's is something the API allows.
+// earlier turn's is something the API allows. OpenAI's reasoning comes back
+// in a thinking block whose signature is Janus's envelope, which starts
+// with "janus-" (openai.reasoningPrefix, #410); Claude would refuse it too.
 //
 // Blocks the API signed itself are never touched: their signature is not
-// empty, including when the thinking text is.
+// empty, including when the thinking text is, and it is base64, which
+// never starts with "janus-".
 func RepairForUpstream(req *anthropic.Request) (repaired bool) {
 	messages := req.Messages()
+	repaired = dropThinking(messages, func(signature string) bool {
+		return signature == "" || janusSignature(signature)
+	})
+	if repaired {
+		req.SetMessages(messages)
+	}
+	return repaired
+}
+
+// janusSignature reports whether a thinking block's signature is one Janus
+// made to carry OpenAI's reasoning (openai.reasoningPrefix, #410).
+func janusSignature(signature string) bool {
+	return strings.HasPrefix(signature, "janus-")
+}
+
+// dropThinking removes, in place, the thinking blocks in assistant messages
+// whose signature drop picks, and reports whether it removed any. A message
+// left with nothing says so, since a message cannot be empty.
+func dropThinking(messages []anthropic.Message, drop func(signature string) bool) (dropped bool) {
 	for i, m := range messages {
 		if m.Role != "assistant" {
 			continue
 		}
 		var kept []anthropic.Block
-		dropped := false
+		changed := false
 		for _, b := range m.Blocks() {
 			if b.Type == "thinking" {
 				var t anthropic.ThinkingBlock
-				if b.Decode(&t) == nil && t.Signature == "" {
-					dropped = true
+				if b.Decode(&t) == nil && drop(t.Signature) {
+					changed = true
 					continue
 				}
 			}
 			kept = append(kept, b)
 		}
-		if !dropped {
+		if !changed {
 			continue
 		}
 		if len(kept) == 0 {
-			// A message cannot be empty.
 			kept = []anthropic.Block{anthropic.NewTextBlock("(no reply)")}
 		}
 		messages[i] = m.WithBlocks(kept)
-		repaired = true
+		dropped = true
 	}
-	if repaired {
-		req.SetMessages(messages)
-	}
-	return repaired
+	return dropped
 }

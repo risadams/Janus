@@ -426,6 +426,28 @@ otherwise Claude refuses the request. How large the encrypted content
 gets, and whether Claude Code keeps a very long signature intact, is
 **#399**.
 
+As built (#410):
+
+- **One envelope per reasoning item.** `janus-oai:1:` and base64 of
+  `{"family", "item"}`, the item exactly as OpenAI finished it, `id`
+  included. In a stream the item is complete only at
+  `response.output_item.done`, so the signature goes in the
+  `signature_delta` sent then.
+- **The family** is the model's name without a snapshot date and without
+  the variant after its version: `gpt-6.1-sol` and `gpt-6.1-luna` are
+  `gpt-6.1`. Whether `gpt-6.1` and `gpt-6` share reasoning is not
+  documented, so they are kept apart.
+- **Sent back whenever the family matches**, not only on consecutive
+  OpenAI turns. Leaving the items out once Claude had a turn would make
+  whether a block is sent depend on what comes after it, so the same
+  history would translate to different bytes on a later turn and OpenAI's
+  cache would miss from the first such block on. Sent in place, the items
+  are part of a prefix that never changes.
+- **`phase` is not carried.** Only GPT-5.5 and GPT-5.4 ask for it, and
+  none of the models Janus chooses by default is one of them. In a stream
+  a message's `phase` arrives after the reasoning block before it has
+  been signed, so carrying it would need a block of its own.
+
 ## What `store: false` costs
 
 - **In tokens, nothing.** Input is billed in full whether the history is

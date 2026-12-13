@@ -64,7 +64,7 @@ type Translated struct {
 // previous_response_id, so OpenAI keeps nothing between requests and
 // never drops the start of a conversation.
 func TranslateRequest(req *anthropic.Request, opts RequestOptions) (*Translated, error) {
-	t := &translator{byName: map[string]anthropic.Tool{}}
+	t := &translator{byName: map[string]anthropic.Tool{}, family: reasoningFamily(opts.Model)}
 	if err := t.collectTools(req); err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func TranslateRequest(req *anthropic.Request, opts RequestOptions) (*Translated,
 	}
 	b.Input = t.items
 	if b.Input == nil {
-		b.Input = []*item{}
+		b.Input = []any{}
 	}
 	b.Tools = t.tools
 	if err := t.topLevel(req, &b, opts); err != nil {
@@ -115,7 +115,7 @@ func TranslateRequest(req *anthropic.Request, opts RequestOptions) (*Translated,
 type (
 	body struct {
 		Model              string        `json:"model"`
-		Input              []*item       `json:"input"`
+		Input              []any         `json:"input"`
 		Tools              []*function   `json:"tools,omitempty"`
 		ToolChoice         any           `json:"tool_choice,omitempty"`
 		ParallelToolCalls  *bool         `json:"parallel_tool_calls,omitempty"`
@@ -196,7 +196,9 @@ type (
 
 // translator builds the input items in order.
 type translator struct {
-	items []*item
+	// items are each an *item, or a json.RawMessage written as it is: a
+	// reasoning item going back exactly as OpenAI sent it (#410).
+	items []any
 	tools []*function
 	// byName holds every tool the request defines, deferred ones and
 	// those added by tool_addition blocks included, for tool_reference.
@@ -208,6 +210,9 @@ type translator struct {
 	holder      *part
 	breakpoints bool
 	dropped     []string
+	// family is the reasoning family of the model asked, whose own
+	// reasoning goes back to it (#410).
+	family string
 }
 
 // collectTools encodes the name of every tool the request mentions, and
@@ -379,7 +384,11 @@ func (t *translator) user(m anthropic.Message) error {
 
 // assistant translates Claude's turn: text becomes an assistant message,
 // each tool call a function_call, in order. Claude's thinking is signed
-// for Anthropic and left out, the same way on every turn.
+// for Anthropic and left out, the same way on every turn. A thinking block
+// carrying OpenAI's reasoning in Janus's envelope goes back as that
+// reasoning item, in place, to a model of the family that wrote it, and is
+// left out for any other (#410). Either way the choice rests only on the
+// block and the model, so a later turn sends the same items again.
 func (t *translator) assistant(blocks []anthropic.Block) error {
 	var parts []*part
 	for i, b := range blocks {
@@ -387,7 +396,17 @@ func (t *translator) assistant(blocks []anthropic.Block) error {
 		case "text":
 			parts = append(parts, t.text("output_text", b.Text()))
 			t.mark(b, nil) // output_text cannot carry a breakpoint
-		case "thinking", "redacted_thinking":
+		case "thinking":
+			var th anthropic.ThinkingBlock
+			if b.Decode(&th) == nil {
+				if e, ok := openReasoning(th.Signature); ok && e.Family == t.family {
+					t.say("assistant", parts)
+					parts = nil
+					t.items = append(t.items, e.Item)
+				}
+			}
+			t.mark(b, nil)
+		case "redacted_thinking":
 			t.mark(b, nil)
 		case "tool_use":
 			t.say("assistant", parts)

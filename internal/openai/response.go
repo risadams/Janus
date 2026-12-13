@@ -32,6 +32,11 @@ type ResponseOptions struct {
 	// scrub, if set, is applied to what OpenAI sends before it is read
 	// (Key.scrub).
 	scrub func([]byte) []byte
+	// family is the reasoning family of the model asked. With it, each
+	// reasoning item is answered with a thinking block whose signature
+	// carries the item, so that it can go back to OpenAI on later turns
+	// (#410). Without it the signature is empty.
+	family string
 }
 
 // Usage is OpenAI's own count for one response, for the ledger (#381).
@@ -238,6 +243,10 @@ func TranslateResponse(body []byte, opts ResponseOptions) ([]byte, Result, error
 	if err := json.Unmarshal(body, &r); err != nil {
 		return nil, Result{}, fmt.Errorf("openai: the response is not JSON: %w", err)
 	}
+	var raw struct {
+		Output []json.RawMessage `json:"output"`
+	}
+	_ = json.Unmarshal(body, &raw) // it parsed as a response just above
 	res := Result{Model: r.Model, Usage: r.Usage.usage()}
 	if r.Status == "failed" && r.Error != nil && !policyCodes[r.Error.Code] {
 		f := classify(http.StatusInternalServerError, r.Error)
@@ -256,7 +265,7 @@ func TranslateResponse(body []byte, opts ResponseOptions) ([]byte, Result, error
 	content := []block{}
 	refused := false
 	lastIsCall := false
-	for _, it := range r.Output {
+	for i, it := range r.Output {
 		lastIsCall = false
 		switch it.Type {
 		case "reasoning":
@@ -265,6 +274,9 @@ func TranslateResponse(body []byte, opts ResponseOptions) ([]byte, Result, error
 				for _, s := range it.Summary {
 					text += s.Text
 				}
+			}
+			if i < len(raw.Output) {
+				signature = sealReasoning(opts.family, raw.Output[i])
 			}
 			content = append(content, block{Type: "thinking", Thinking: &text, Signature: &signature})
 		case "message":
@@ -430,16 +442,19 @@ func (s *streamState) delta(outputIndex int, delta obj) {
 	s.send("content_block_delta", obj{"type": "content_block_delta", "index": index, "delta": delta})
 }
 
-func (s *streamState) closeBlock(outputIndex int) {
+// closeBlock ends the block standing for an output item. done is the item
+// as OpenAI finished it, if it did.
+func (s *streamState) closeBlock(outputIndex int, done json.RawMessage) {
 	index, ok := s.open[outputIndex]
 	if !ok {
 		return
 	}
 	if s.kinds[outputIndex] == "reasoning" {
-		// Without #410's envelope, OpenAI's reasoning has no signature
-		// Claude would accept, and an empty one says so: Janus drops it on
-		// the way back to Claude (RepairForUpstream).
-		s.send("content_block_delta", obj{"type": "content_block_delta", "index": index, "delta": obj{"type": "signature_delta", "signature": ""}})
+		// The signature carries the finished item in Janus's envelope,
+		// since only now is its encrypted_content complete (#410). Without
+		// it, an empty signature. Neither is one Claude would accept, and
+		// Janus drops both on the way back to Claude (RepairForUpstream).
+		s.send("content_block_delta", obj{"type": "content_block_delta", "index": index, "delta": obj{"type": "signature_delta", "signature": sealReasoning(s.opts.family, done)}})
 	}
 	s.send("content_block_stop", obj{"type": "content_block_stop", "index": index})
 	delete(s.open, outputIndex)
@@ -454,7 +469,7 @@ func (s *streamState) closeAll() {
 				lowest, first = oi, false
 			}
 		}
-		s.closeBlock(lowest)
+		s.closeBlock(lowest, nil)
 	}
 }
 
@@ -497,7 +512,11 @@ func (s *streamState) dispatch(data []byte) (Result, bool) {
 			s.delta(e.OutputIndex, obj{"type": "thinking_delta", "thinking": e.Delta})
 		}
 	case "response.output_item.done":
-		s.closeBlock(e.OutputIndex)
+		var raw struct {
+			Item json.RawMessage `json:"item"`
+		}
+		_ = json.Unmarshal(data, &raw) // it parsed as an event just above
+		s.closeBlock(e.OutputIndex, raw.Item)
 	case "response.completed", "response.incomplete":
 		return s.finish(e.Response), true
 	case "response.failed":
@@ -547,7 +566,7 @@ func (s *streamState) declined(r *wireResponse, message string) Result {
 	s.closeAll()
 	s.openBlock(-1, "message", obj{"type": "text", "text": ""})
 	s.delta(-1, obj{"type": "text_delta", "text": "OpenAI declined to answer: " + message})
-	s.closeBlock(-1)
+	s.closeBlock(-1, nil)
 	s.refused = true
 	return s.finish(r)
 }

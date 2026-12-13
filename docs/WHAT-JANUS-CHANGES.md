@@ -61,6 +61,7 @@ and each change is named in the ledger's `stages`:
 | `drop_deferred_tools` | Placeholder entries for those tools are removed | They stand for the definitions just moved |
 | `fold_system_messages` | System messages in the middle of the conversation become reminders in the user message before them | Many models' chat templates refuse a system message anywhere but first |
 | `tool_references_as_text` | The tool names a tool search returns become text in its result, saying whether the tool can be called | LM Studio rejects the `tool_reference` blocks the Anthropic API would expand |
+| `drop_openai_reasoning` | Thinking blocks carrying OpenAI's reasoning, from a conversation OpenAI had a turn in, are removed | OpenAI encrypts its reasoning for itself; no other model can read it |
 | `leave_out_messages` | For a stand-in on a conversation too long for the local model: messages between the first and the latest turns that fit are left out, and a note in the first message says how many | Otherwise there is no stand-in at all; Claude's copy is untouched |
 | `load_model` | Nothing in the request: Janus had LM Studio load the model first, with `contextTokens` or 65,536 tokens | Left to load on demand, LM Studio picks a context Janus can't see |
 
@@ -90,6 +91,7 @@ note](research/openai.md); in short:
 | Messages, tool calls, and tool results | Input items in OpenAI's form, in the same order | |
 | Tool names OpenAI would refuse (dots, slashes, more than 64 characters) | A name of letters, digits, and `_`, made the same way every time, and named back to Claude Code as it was | OpenAI's name pattern |
 | Claude's thinking blocks | Left out | Claude's signed thinking means nothing to OpenAI |
+| Thinking blocks holding OpenAI's own earlier reasoning | That reasoning, in the same place and exactly as OpenAI sent it, if the model is of the family that wrote it; otherwise left out | So the model builds on its earlier reasoning instead of starting again each turn |
 | Tools Claude Code marks to load later | Left out until loaded; a tool search's result becomes text saying which tools it found | OpenAI has no deferred tools |
 | `cache_control` marks | OpenAI's prompt-cache breakpoints on the same blocks, with a cache key made from a hash of the session id | So OpenAI's cache holds as Claude's does |
 | `stop_sequences`, `temperature`, `top_p`, `top_k` | Dropped, and named in the ledger's `request.dropped` | OpenAI's reasoning models take none of them |
@@ -105,8 +107,12 @@ On the way back:
 - OpenAI's answer, streamed or whole, becomes the Messages answer it
   stands for. Claude Code is told the model it asked for answered; the
   ledger's `response.model` is OpenAI's own.
-- OpenAI's reasoning becomes a thinking block with no signature, which
-  Janus leaves out when the conversation next goes to Claude (below).
+- OpenAI's reasoning becomes a thinking block. Its signature is Janus's
+  own, `janus-oai:1:` and the reasoning item OpenAI sent, which is
+  encrypted by OpenAI and which Janus cannot read. Claude Code keeps it in
+  the history like any thinking block, Janus sends it back on later turns
+  to OpenAI, and leaves it out when the conversation next goes to Claude
+  (below).
 - A tool-call id Claude would refuse is replaced, the same way every
   time.
 - OpenAI's errors become Anthropic's, with messages that start `janus:`.
@@ -126,7 +132,7 @@ what the guard checked.
 
 | Stage | What changes | Why |
 | --- | --- | --- |
-| `drop_unsigned_thinking` | Thinking blocks written by the local model, or translated from OpenAI's reasoning, are removed from the history | Anthropic signs its own thinking and rejects a request carrying any without a valid signature |
+| `drop_unsigned_thinking` | Thinking blocks written by the local model, or carrying OpenAI's reasoning in Janus's signature, are removed from the history | Anthropic signs its own thinking and rejects a request carrying any without a valid signature |
 
 Thinking that Anthropic signed is never touched.
 

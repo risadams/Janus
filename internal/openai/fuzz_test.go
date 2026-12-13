@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/risadams/janus/internal/anthropic"
@@ -21,6 +22,11 @@ var translateSeeds = []string{
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"tool_reference","tool_name":"mcp__a-b__c"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA"}}]}]},` +
 		`{"role":"system","content":"note"}]}`,
 	`{"model":"m","messages":[{"role":"user","content":[{"type":"document","source":{"type":"content","content":[{"type":"text","text":"x"}]}}]}],"output_config":{"format":{"type":"json_schema","schema":{"type":"object"}}}}`,
+	// OpenAI's reasoning in Janus's envelope, for the model the target
+	// translates for, which goes back to OpenAI as it is stored (#410).
+	`{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"` +
+		sealReasoning("gpt-6", json.RawMessage(`{"id":"rs_1","type":"reasoning","summary":[{"type":"summary_text","text":"a <b>"}],"encrypted_content":"gAAAA"}`)) +
+		`"},{"type":"text","text":"hello"}]},{"role":"user","content":"again"}]}`,
 }
 
 // Whatever Claude Code's request holds, the translation either refuses it
@@ -89,6 +95,10 @@ var streamSeeds = []string{
 	"data: {\"type\":\"response.output_text.delta\",\"output_index\":3,\"delta\":\"orphan\"}\n\ndata: [DONE]\n\n",
 }
 
+// signatureDelta finds the signature in each signature_delta written,
+// whose keys are in the sorted order encoding/json gives a map.
+var signatureDelta = regexp.MustCompile(`"delta":\{"signature":("(?:[^"\\]|\\.)*"),"type":"signature_delta"\}`)
+
 // Whatever OpenAI's stream holds, the translation writes only events
 // janus's own reader takes as a clean Anthropic stream, never panics, and
 // ends the stream properly only when the response ended: a stream cut
@@ -99,12 +109,20 @@ func FuzzTranslateStream(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		var out bytes.Buffer
-		res, err := TranslateStream(&out, bytes.NewReader(data), ResponseOptions{Model: "m", Tools: ToolNames{"Bash": "Bash"}, Summary: true})
+		res, err := TranslateStream(&out, bytes.NewReader(data), ResponseOptions{Model: "m", Tools: ToolNames{"Bash": "Bash"}, Summary: true, family: "gpt-6"})
 		o := anthropic.NewObserver("text/event-stream")
 		_, _ = o.Write(out.Bytes())
 		s := o.Summary()
 		if s.Malformed != 0 {
 			t.Fatalf("wrote %d events janus cannot read:\n%s", s.Malformed, out.Bytes())
+		}
+		// A signature is empty or Janus's envelope, which RepairForUpstream
+		// drops on the way to Claude (#410); never anything else.
+		for _, m := range signatureDelta.FindAllSubmatch(out.Bytes(), -1) {
+			var sig string
+			if json.Unmarshal(m[1], &sig) != nil || (sig != "" && !strings.HasPrefix(sig, reasoningPrefix)) {
+				t.Fatalf("wrote signature %s", m[1])
+			}
 		}
 		ended := bytes.Contains(out.Bytes(), []byte("event: message_stop\n"))
 		switch {
