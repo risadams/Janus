@@ -244,6 +244,11 @@ type Options struct {
 	// (guard.keepFrom, #406). It is the guard's last word, whatever the
 	// plan: a request it bars is not sent, and the client is told why.
 	Barred func(backend string, req *anthropic.Request) string
+	// ErrorBody, when set, writes the errors janus answers with itself in
+	// the shape of the API its client speaks: OpenAI's for the Codex CLI
+	// (#388). Nil is the Anthropic API's shape. kind is an Anthropic error
+	// type, such as api_error, for it to map.
+	ErrorBody func(kind, message string) []byte
 }
 
 // Reply is an answer janus gives itself, with no backend asked.
@@ -480,6 +485,10 @@ type stateKey struct{}
 // Traffic is also read on its way past, without being delayed or changed,
 // so that Done can be told what happened.
 func New(opts Options) http.Handler {
+	shape := opts.ErrorBody
+	if shape == nil {
+		shape = errorBody
+	}
 	// The default transport asks for gzip and decodes it when the client
 	// did not ask for compression itself. Turning that off keeps the
 	// response body exactly as the upstream sent it.
@@ -556,7 +565,7 @@ func New(opts Options) http.Handler {
 					restored, n, err := rd.RestoreJSON(raw)
 					if err != nil {
 						state.guard.Blocked = err.Error()
-						restored = errorBody("api_error", fmt.Sprintf("janus: %v. The answer was withheld so that nothing acts on it; try again.", err))
+						restored = shape("api_error", fmt.Sprintf("janus: %v. The answer was withheld so that nothing acts on it; try again.", err))
 						resp.StatusCode, resp.Status = http.StatusBadGateway, "502 Bad Gateway"
 						resp.Header.Set("Content-Type", "application/json")
 					}
@@ -610,12 +619,13 @@ func New(opts Options) http.Handler {
 			}
 			state.backendFault = fault
 			state.fault = errors.New(why)
-			writeError(w, status, "api_error", "janus: "+why)
+			writeErrorFor(r, w, status, "api_error", "janus: "+why)
 		},
 	}
 	client := &http.Client{Transport: transport}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), errorBodyKey{}, shape))
 		start := time.Now()
 		state := &exchangeState{
 			messages: isMessages(r),
@@ -844,7 +854,7 @@ func New(opts Options) http.Handler {
 			if name := state.plan.Backend.Name(); name != "upstream" {
 				where = "to " + name
 			}
-			writeError(w, http.StatusInternalServerError, "api_error", fmt.Sprintf("janus: %v. The request was not sent %s.", err, where))
+			writeErrorFor(r, w, http.StatusInternalServerError, "api_error", fmt.Sprintf("janus: %v. The request was not sent %s.", err, where))
 		}
 
 		if state.messages && !truncated && (state.plan.Else != nil || state.plan.Fallback != nil) {
@@ -1027,7 +1037,7 @@ func New(opts Options) http.Handler {
 		}()
 
 		if refusal != nil {
-			writeError(sw, refusal.Status, refusal.Type, refusal.Message)
+			writeErrorFor(r, sw, refusal.Status, refusal.Type, refusal.Message)
 			return
 		}
 		if _, nowhere := state.plan.Backend.(backend.Nowhere); nowhere {
@@ -1038,7 +1048,7 @@ func New(opts Options) http.Handler {
 			}
 			reply := Reply{Status: http.StatusNotFound, ContentType: "application/json", Route: "none",
 				Reason: "upstream is off; nothing answers " + r.Method + " " + r.URL.Path,
-				Body:   errorBody("not_found_error", "janus: upstream is off, and janus does not answer "+r.Method+" "+r.URL.Path+" itself")}
+				Body:   shape("not_found_error", "janus: upstream is off, and janus does not answer "+r.Method+" "+r.URL.Path+" itself")}
 			if opts.Itself != nil {
 				reply = opts.Itself(r, body, state.plan)
 			}
@@ -1243,11 +1253,28 @@ func (b *cappedBuffer) snapshot() (data []byte, truncated bool) {
 	return bytes.Clone(b.data), b.truncated
 }
 
+// errorBodyKey carries a request's error shape (Options.ErrorBody) to
+// where an error is written.
+type errorBodyKey struct{}
+
+// writeErrorFor is writeError in the error shape r's handler was given.
+func writeErrorFor(r *http.Request, w http.ResponseWriter, status int, kind, message string) {
+	shape, _ := r.Context().Value(errorBodyKey{}).(func(string, string) []byte)
+	if shape == nil {
+		shape = errorBody
+	}
+	writeErrorBody(w, status, shape(kind, message))
+}
+
 // writeError answers in the Anthropic API's error shape, so a client built
 // for that API reports janus's own failures the way it reports upstream
 // ones.
 func writeError(w http.ResponseWriter, status int, kind, message string) {
-	body := errorBody(kind, message)
+	writeErrorBody(w, status, errorBody(kind, message))
+}
+
+// writeErrorBody answers with an error body janus made.
+func writeErrorBody(w http.ResponseWriter, status int, body []byte) {
 	if sw, ok := w.(*statusWriter); ok {
 		sw.own = body
 	}

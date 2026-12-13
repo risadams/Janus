@@ -162,6 +162,34 @@ found. With more:
 
 Neither changes what goes to the local model. See [the guard](GUARD.md).
 
+## The Codex CLI's traffic
+
+What the Codex CLI sends to `/openai/v1` or
+`/chatgpt/backend-api/codex` on Janus is forwarded to OpenAI or ChatGPT
+byte for byte, and each response comes back the same way. Janus changes
+only the path's prefix, to the upstream's own (`/openai/v1/responses`
+becomes `/v1/responses`), and drops hop-by-hop headers. A compressed
+(`zstd`) body goes as it came. Janus adds no header, and it never changes
+the CLI's headers or requests to look like the official client.
+
+The one exception: **a WebSocket upgrade is answered `426 Upgrade
+Required`**. The CLI then uses HTTP for the rest of the session, by
+itself. Over HTTP each request carries the whole conversation, which
+the guard and the ledger need.
+
+Janus answers instead of OpenAI, with an error in OpenAI's format and a
+message starting `janus:`, when:
+
+- the request is on the ChatGPT path and `codex.chatgpt` is off;
+- `features.guard` is on, since the guard cannot check this traffic yet.
+
+Captures keep each body as the CLI sent it, except that the installation
+id in its client metadata is replaced with `[redacted]` in the saved copy
+only. The Markdown render redacts the `Authorization`, `ChatGPT-Account-ID`,
+`OpenAI-Organization`, `OpenAI-Project`, and `x-codex-installation-id`
+headers. `internal/codex/codex_test.go` sends ten kinds of request through
+Janus and directly, and compares bytes.
+
 ## When Janus answers instead of a backend
 
 Janus writes the response itself, as an error in Anthropic's format with a

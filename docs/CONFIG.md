@@ -148,6 +148,39 @@ On macOS, the first read may ask whether Janus may use the entry; choose
 never what it is. It asks OpenAI only whether it answers, without the
 key, so a wrong key shows up only when OpenAI refuses it.
 
+## The Codex CLI
+
+Janus passes OpenAI's Codex CLI's traffic through, unchanged, when the CLI
+is pointed at one of two paths on it. Until `janus codex` does this for
+you, give the path on the command line:
+
+```bash
+codex -c openai_base_url="http://127.0.0.1:8787/openai/v1"                  # signed in with an API key
+codex -c openai_base_url="http://127.0.0.1:8787/chatgpt/backend-api/codex"  # signed in with ChatGPT
+```
+
+```json
+"codex": { "chatgpt": true }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `codex.chatgpt` | Lets a ChatGPT sign-in's traffic through. Off by default: only an API key's is passed, and a request on the ChatGPT path is refused with a message saying how to use an API key. |
+| `codex.openaiBaseUrl` | Where an API key's traffic goes, with `/v1`. Default `https://api.openai.com/v1`. |
+| `codex.chatgptBaseUrl` | Where a ChatGPT sign-in's traffic goes. Default `https://chatgpt.com/backend-api/codex`. |
+
+**Whether OpenAI's terms allow a ChatGPT plan's traffic through a local
+proxy is not settled.** That is why `codex.chatgpt` is off unless you
+turn it on. Janus never changes the CLI's requests to look like the
+official client; if ChatGPT refuses relayed requests, use an API key.
+
+The Codex CLI's key or ChatGPT token goes to OpenAI untouched and is
+never logged or captured. Captures also leave out its account,
+organization, project, and installation identifiers. While
+`features.guard` is on, Janus refuses the Codex CLI's traffic, since the
+guard cannot check it yet. Nothing is sent until you turn the guard off
+([what Janus changes](WHAT-JANUS-CHANGES.md#the-codex-clis-traffic)).
+
 ## Logs
 
 By default the ledger and captures go to a folder per user, the same

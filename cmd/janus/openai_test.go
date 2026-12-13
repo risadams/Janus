@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/risadams/janus/internal/anthropic"
@@ -197,5 +198,26 @@ func TestTheLedgerSaysWhenReasoningUsedTheWholeCap(t *testing.T) {
 			t.Errorf("stream=%v: a 64-token request did not go with the lowest effort: %s", stream, sent)
 		}
 		janus.Close()
+	}
+}
+
+func TestTheCodexCLIsTrafficIsRefusedWhileTheGuardCannotCheckIt(t *testing.T) {
+	var reached atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))
+	defer upstream.Close()
+	cfg := config.Default()
+	cfg.Codex.OpenAIBaseURL = upstream.URL + "/v1"
+	cfg.Features.Guard = true
+	w := httptest.NewRecorder()
+	newCodex(cfg, false, nil).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "features.guard") || reached.Load() {
+		t.Errorf("status %d, reached %v: %s", w.Code, reached.Load(), w.Body)
+	}
+
+	cfg.Features.Guard = false
+	w = httptest.NewRecorder()
+	newCodex(cfg, false, nil).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
+	if !reached.Load() {
+		t.Errorf("with the guard off, the request did not reach OpenAI: status %d", w.Code)
 	}
 }
