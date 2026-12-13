@@ -243,6 +243,14 @@ func TestValidate(t *testing.T) {
 		{"openai is janus itself", func(c *Config) {
 			c.OpenAI = OpenAI{BaseURL: "http://127.0.0.1:8787", Key: "env:OPENAI_API_KEY"}
 		}, `openai.baseUrl "http://127.0.0.1:8787" is janus's own listen address`},
+		{"codex left out uses the Codex CLI's own defaults", func(c *Config) { c.Codex = Codex{} }, ""},
+		{"codex with ChatGPT sign-in and its own addresses", func(c *Config) {
+			c.Codex = Codex{ChatGPT: true, OpenAIBaseURL: "https://gateway.example/v1", ChatGPTBaseURL: "https://chatgpt.com/backend-api/codex"}
+		}, ""},
+		{"codex openai not a url", func(c *Config) { c.Codex.OpenAIBaseURL = "api.openai.com/v1" }, "codex.openaiBaseUrl"},
+		{"codex chatgpt is janus itself", func(c *Config) {
+			c.Codex.ChatGPTBaseURL = "http://127.0.0.1:8787/chatgpt/backend-api/codex"
+		}, `codex.chatgptBaseUrl "http://127.0.0.1:8787/chatgpt/backend-api/codex" is janus's own listen address`},
 		{"openai model left empty", func(c *Config) {
 			c.OpenAI = OpenAI{Key: "env:OPENAI_API_KEY", Models: map[string]string{"opus": ""}}
 		}, "openai.models has an entry"},

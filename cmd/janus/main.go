@@ -32,6 +32,7 @@ import (
 	"github.com/risadams/janus/internal/anthropic"
 	"github.com/risadams/janus/internal/backend"
 	"github.com/risadams/janus/internal/capture"
+	"github.com/risadams/janus/internal/codex"
 	"github.com/risadams/janus/internal/config"
 	"github.com/risadams/janus/internal/digest"
 	"github.com/risadams/janus/internal/guard"
@@ -296,6 +297,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		},
 	})
+	handler = codex.Route(handler, newCodex(cfg, captures != nil, func(ex proxy.Exchange) {
+		record(ex, led, captures, detector, console)
+	}))
 	handler = withControl(handler, router)
 	if !cfg.AllowRemote {
 		// Loopback keeps other machines out; this keeps out web pages in
@@ -695,6 +699,21 @@ func nextStep(cause string) string {
 // the upstream, whether or not the upstream ended up answering it.
 // Requests that only ever went to the local model are not scanned: they
 // did not leave the machine's own network.
+// newCodex is the handler for the Codex CLI's traffic (#388): passed
+// through to OpenAI, or to ChatGPT when codex.chatgpt allows it, and
+// refused while the guard is on, since the guard cannot read it yet.
+func newCodex(cfg config.Config, keepBodies bool, done func(proxy.Exchange)) http.Handler {
+	// Validate has already established that these parse.
+	toOpenAI, _ := url.Parse(cfg.Codex.OpenAIURL())
+	toChatGPT, _ := url.Parse(cfg.Codex.ChatGPTURL())
+	opts := codex.Options{OpenAI: toOpenAI, ChatGPT: toChatGPT, SignIn: cfg.Codex.ChatGPT, KeepBodies: keepBodies, Done: done}
+	if cfg.Features.Guard {
+		opts.Refuse = "janus: the guard is on, and it does not check the Codex CLI's traffic yet, so none of it is sent. " +
+			"Turn features.guard off in janus.config.json to pass the Codex CLI's traffic through unchecked"
+	}
+	return codex.Handler(opts)
+}
+
 func scanForSecrets(detector *guard.Detector, ex proxy.Exchange) (guard.Report, bool) {
 	wentUpstream := ex.Backend == "upstream" || (ex.Attempt != nil && ex.Attempt.Backend == "upstream")
 	if detector == nil || !ex.IsMessages() || !wentUpstream || len(ex.RequestBody) == 0 || ex.RequestTruncated {

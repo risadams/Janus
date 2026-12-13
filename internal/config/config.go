@@ -63,6 +63,51 @@ type Config struct {
 	Update Update `json:"update,omitzero"`
 	// Console sets what the console says as janus works.
 	Console Console `json:"console,omitzero"`
+	// Codex sets how the Codex CLI's traffic is passed through when the
+	// CLI is pointed at janus (#388).
+	Codex Codex `json:"codex,omitzero"`
+}
+
+// Codex is how janus passes the Codex CLI's traffic through
+// (docs/research/codex-cli.md). The CLI is pointed at one of two paths on
+// janus: /openai/v1 for an API key, passed to OpenAIBaseURL, and
+// /chatgpt/backend-api/codex for a ChatGPT sign-in, passed to
+// ChatGPTBaseURL when ChatGPT allows it.
+type Codex struct {
+	// ChatGPT lets traffic from a ChatGPT sign-in through. Off, the
+	// default, only an API key's is passed, and a request from a ChatGPT
+	// sign-in is refused, saying so. Whether OpenAI's terms allow a
+	// ChatGPT plan's traffic through a local proxy is not settled; the
+	// owner decided it is the user's choice to make (#388).
+	ChatGPT bool `json:"chatgpt,omitempty"`
+	// OpenAIBaseURL is where an API key's traffic goes, with /v1. Empty
+	// means DefaultCodexOpenAIURL.
+	OpenAIBaseURL string `json:"openaiBaseUrl,omitempty"`
+	// ChatGPTBaseURL is where a ChatGPT sign-in's traffic goes. Empty
+	// means DefaultCodexChatGPTURL.
+	ChatGPTBaseURL string `json:"chatgptBaseUrl,omitempty"`
+}
+
+// The Codex CLI's own defaults for its built-in openai provider.
+const (
+	DefaultCodexOpenAIURL  = "https://api.openai.com/v1"
+	DefaultCodexChatGPTURL = "https://chatgpt.com/backend-api/codex"
+)
+
+// OpenAIURL is where an API key's traffic goes.
+func (c Codex) OpenAIURL() string {
+	if c.OpenAIBaseURL == "" {
+		return DefaultCodexOpenAIURL
+	}
+	return c.OpenAIBaseURL
+}
+
+// ChatGPTURL is where a ChatGPT sign-in's traffic goes.
+func (c Codex) ChatGPTURL() string {
+	if c.ChatGPTBaseURL == "" {
+		return DefaultCodexChatGPTURL
+	}
+	return c.ChatGPTBaseURL
 }
 
 // Console configures the console's notes.
@@ -669,9 +714,13 @@ func (c Config) Validate() error {
 
 	errs = append(errs, checkURL("upstream.baseUrl", c.Upstream.BaseURL, "https://api.anthropic.com"))
 	errs = append(errs, checkURL("local.baseUrl", c.Local.BaseURL, "http://studio.local:1234"))
+	errs = append(errs, checkURL("codex.openaiBaseUrl", c.Codex.OpenAIURL(), DefaultCodexOpenAIURL))
+	errs = append(errs, checkURL("codex.chatgptBaseUrl", c.Codex.ChatGPTURL(), DefaultCodexChatGPTURL))
 	backends := []struct{ field, raw string }{
 		{"upstream.baseUrl", c.Upstream.BaseURL},
 		{"local.baseUrl", c.Local.BaseURL},
+		{"codex.openaiBaseUrl", c.Codex.OpenAIURL()},
+		{"codex.chatgptBaseUrl", c.Codex.ChatGPTURL()},
 	}
 	if c.OpenAI.On() {
 		errs = append(errs, checkURL("openai.baseUrl", c.OpenAI.URL(), DefaultOpenAIURL))

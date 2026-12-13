@@ -16,13 +16,21 @@ import (
 // secretHeaders are shown as [redacted] in the Markdown render. The
 // Markdown is the file people open, paste, and share, so it must never
 // carry a credential.
+//
+// The Codex CLI's account and installation identifiers are redacted the
+// same way: they say whose traffic this is, and a capture is shared
+// (#388, docs/research/codex-cli.md, Headers).
 var secretHeaders = map[string]bool{
-	"authorization":       true,
-	"proxy-authorization": true,
-	"x-api-key":           true,
-	"api-key":             true,
-	"cookie":              true,
-	"set-cookie":          true,
+	"authorization":           true,
+	"proxy-authorization":     true,
+	"x-api-key":               true,
+	"api-key":                 true,
+	"cookie":                  true,
+	"set-cookie":              true,
+	"chatgpt-account-id":      true,
+	"openai-organization":     true,
+	"openai-project":          true,
+	"x-codex-installation-id": true,
 }
 
 // Render turns one exchange into a readable Markdown document: what was

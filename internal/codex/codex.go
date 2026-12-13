@@ -1,0 +1,251 @@
+// Package codex passes OpenAI's Codex CLI's traffic through Janus (#388),
+// with the promises Claude Code's gets: with every feature off, what
+// reaches OpenAI and what comes back match a direct connection, and the
+// CLI's credentials pass through untouched and are never logged or
+// captured (docs/research/codex-cli.md).
+//
+// The CLI is pointed at one of two paths on Janus, by its openai_base_url
+// setting: PathOpenAI for an API key, passed to api.openai.com/v1, and
+// PathChatGPT for a ChatGPT sign-in, passed to the Codex backend at
+// chatgpt.com. The rest of each request's path follows the prefix, as
+// /responses or /models, and goes to the same place under the upstream's
+// own base path.
+package codex
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/risadams/janus/internal/proxy"
+	"github.com/risadams/janus/internal/responses"
+)
+
+// The paths on Janus the Codex CLI is pointed at. PathChatGPT must end in
+// /backend-api/codex: the CLI takes that ending to mean the Codex backend's
+// own routes, such as its model list, are there.
+const (
+	PathOpenAI  = "/openai/v1"
+	PathChatGPT = "/chatgpt/backend-api/codex"
+)
+
+// Options configures the handler.
+type Options struct {
+	// OpenAI is where an API key's traffic goes: https://api.openai.com/v1
+	// by default.
+	OpenAI *url.URL
+	// ChatGPT is where a ChatGPT sign-in's traffic goes, if SignIn allows
+	// it: https://chatgpt.com/backend-api/codex by default.
+	ChatGPT *url.URL
+	// SignIn lets a ChatGPT sign-in's traffic through (codex.chatgpt).
+	// Off, it is refused with a message saying how to use an API key.
+	SignIn bool
+	// KeepBodies makes each Exchange carry its bodies, for captures. The
+	// installation id in a request's client metadata is taken out of the
+	// copy kept; what is sent is untouched.
+	KeepBodies bool
+	// Done is called once per request, after the response has ended.
+	Done func(proxy.Exchange)
+	// Refuse, when set, refuses every request with this message, sending
+	// nothing. The guard fails closed: while it is on and cannot yet read
+	// the Codex CLI's traffic (#390), none of it is sent.
+	Refuse string
+}
+
+// Owns reports whether a request's path is one of the Codex CLI's.
+func Owns(path string) bool {
+	return under(path, PathOpenAI) || under(path, PathChatGPT)
+}
+
+func under(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// Route sends the Codex CLI's paths to codex and everything else to next.
+func Route(next, codex http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if Owns(r.URL.Path) {
+			codex.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Handler passes the Codex CLI's requests through to OpenAI or ChatGPT, by
+// path, as they came.
+func Handler(opts Options) http.Handler {
+	done := opts.Done
+	if done == nil {
+		done = func(proxy.Exchange) {}
+	}
+	pass := func(name, prefix string, to *url.URL) http.Handler {
+		return proxy.New(proxy.Options{
+			Upstream:   &upstream{name: name, prefix: prefix, base: to},
+			KeepBodies: opts.KeepBodies,
+			ErrorBody:  ErrorBody,
+			Done: func(ex proxy.Exchange) {
+				ex.RequestBody = withoutInstallationID(ex.RequestBody)
+				ex.SentBody = withoutInstallationID(ex.SentBody)
+				done(ex)
+			},
+		})
+	}
+	toOpenAI := pass("openai", PathOpenAI, opts.OpenAI)
+	toChatGPT := pass("chatgpt", PathChatGPT, opts.ChatGPT)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if upgrade(r) {
+			// The CLI prefers a WebSocket to /responses, and on a 426 falls
+			// back to HTTP for the rest of the session, with no retry. Over
+			// HTTP every request carries the whole history, which the guard
+			// and the ledger need. This is the Codex path's one sanctioned
+			// change to how the CLI talks to OpenAI (codex-cli.md).
+			writeError(w, http.StatusUpgradeRequired, "invalid_request_error",
+				"janus: Janus passes the Codex CLI's traffic over HTTP, not WebSocket; the CLI falls back to HTTP by itself")
+			return
+		}
+		switch {
+		case opts.Refuse != "":
+			writeError(w, http.StatusForbidden, "permission_error", opts.Refuse)
+		case under(r.URL.Path, PathOpenAI):
+			toOpenAI.ServeHTTP(w, r)
+		case !opts.SignIn:
+			writeError(w, http.StatusForbidden, "permission_error",
+				"janus: this Codex CLI is signed in with ChatGPT, and Janus passes only an API key's traffic. "+
+					"Sign in with an API key (codex login --with-api-key), or set \"codex\": {\"chatgpt\": true} in janus.config.json; "+
+					"whether OpenAI's terms allow a ChatGPT plan's traffic through a local proxy is not settled")
+		default:
+			toChatGPT.ServeHTTP(w, r)
+		}
+	})
+}
+
+// upgrade reports whether r asks to become a WebSocket.
+func upgrade(r *http.Request) bool {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return false
+	}
+	for _, v := range r.Header.Values("Connection") {
+		for _, token := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// upstream is one of the Codex CLI's destinations, as a pass-through
+// backend: the path after prefix goes under base's path.
+type upstream struct {
+	name   string
+	prefix string
+	base   *url.URL
+}
+
+func (u *upstream) Name() string  { return u.name }
+func (u *upstream) URL() *url.URL { return u.base }
+
+// Prepare replaces Janus's prefix with the upstream's base path. The proxy
+// has already joined the base path to the path as it came, so
+// /openai/v1/responses arrives here as /v1/openai/v1/responses. Nothing
+// else is changed.
+func (u *upstream) Prepare(out *http.Request, _ bool) {
+	base := strings.TrimSuffix(u.base.Path, "/")
+	rest := strings.TrimPrefix(strings.TrimPrefix(out.URL.Path, base), u.prefix)
+	out.URL.Path = base + rest
+	if out.URL.RawPath != "" {
+		raw := strings.TrimSuffix(u.base.EscapedPath(), "/")
+		out.URL.RawPath = raw + strings.TrimPrefix(strings.TrimPrefix(out.URL.RawPath, raw), u.prefix)
+	}
+}
+
+// Health asks only whether the upstream answers at all, sending no
+// credentials.
+func (u *upstream) Health(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.base.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close() // any answer will do
+	return nil
+}
+
+// ErrorBody is an error janus answers itself, in OpenAI's shape, which is
+// what the Codex CLI reads: {"error": {"message", "type", "param", "code"}}.
+// kind is an Anthropic error type, mapped to OpenAI's nearest.
+func ErrorBody(kind, message string) []byte {
+	if kind == "api_error" {
+		kind = "server_error"
+	}
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{
+		"message": message, "type": kind, "param": nil, "code": nil,
+	}})
+	return append(body, '\n')
+}
+
+func writeError(w http.ResponseWriter, status int, kind, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(ErrorBody(kind, message)) // a client that has gone cannot be told
+}
+
+// redacted stands in for an identifier kept out of captures.
+const redacted = "[redacted]"
+
+// withoutInstallationID is a request body as kept for a capture: the
+// installation id its client metadata carries replaced wherever it
+// appears, so that one installation's captures cannot be linked by it. The
+// id also appears inside the CLI's turn metadata, which is why every
+// occurrence goes, in each of the spellings JSON allows the body to use
+// that can be known: the body's own, and the standard one. A body Janus
+// cannot read, or one without the id, is kept as it is.
+func withoutInstallationID(body []byte) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	req, err := responses.ParseRequest(body)
+	if err != nil {
+		return body
+	}
+	id, ok := req.ClientMetadata()["installation_id"]
+	if !ok || id == "" {
+		return body
+	}
+	var spellings [][]byte
+	if raw, ok := req.Field("client_metadata"); ok {
+		var meta map[string]json.RawMessage
+		if json.Unmarshal(raw, &meta) == nil {
+			spellings = append(spellings, bytes.TrimSpace(meta["installation_id"]))
+		}
+	}
+	var plain bytes.Buffer
+	enc := json.NewEncoder(&plain)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(id) == nil {
+		spellings = append(spellings, bytes.TrimSpace(plain.Bytes()))
+	}
+	if quoted, err := json.Marshal(id); err == nil {
+		spellings = append(spellings, quoted)
+	}
+	for _, quoted := range spellings {
+		if len(quoted) < 2 {
+			continue
+		}
+		if inner := quoted[1 : len(quoted)-1]; len(inner) >= 8 {
+			body = bytes.ReplaceAll(body, inner, []byte(redacted))
+		} else {
+			// Too short to replace everywhere without hitting other text:
+			// it goes only where it is a whole JSON string.
+			body = bytes.ReplaceAll(body, quoted, []byte(`"`+redacted+`"`))
+		}
+	}
+	return body
+}
