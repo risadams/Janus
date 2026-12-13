@@ -85,6 +85,9 @@ func commands() []command {
 		{name: "claude", about: "run Claude Code through janus", run: func(args []string, stdout, stderr io.Writer) int {
 			return runClaude(args, os.Stdin, stdout, stderr)
 		}},
+		{name: "codex", about: "run the Codex CLI through janus", run: func(args []string, stdout, stderr io.Writer) int {
+			return runCodex(args, os.Stdin, stdout, stderr)
+		}},
 		{name: "use", about: "move a session, or every session, to a provider by hand", run: runUse},
 		{name: "local", about: "run Claude Code on the local model only, through janus", run: func(args []string, stdout, stderr io.Writer) int {
 			return runLocal(args, os.Stdin, stdout, stderr)

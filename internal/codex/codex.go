@@ -213,7 +213,7 @@ func screen(redactor *guard.Redactor) *proxy.Screen {
 		Unreadable: func(r *http.Request) string {
 			if encoding := r.Header.Get("Content-Encoding"); responses.Opaque(encoding) {
 				return "the guard is on, and this request's body is compressed (" + encoding + "), so it cannot be checked for secrets. " +
-					"Run the Codex CLI with -c features.enable_request_compression=false"
+					"Start it with janus codex, which turns compression off, or run it with -c features.enable_request_compression=false"
 			}
 			return ""
 		},

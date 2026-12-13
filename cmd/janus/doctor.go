@@ -75,7 +75,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		if f, seen := checkClaudeVersion(filepath.Join(cfg.Logging.Dir, "ledger"), time.Now()); seen {
 			findings = append(findings, f)
 		}
-		findings = append(findings, checkUpdate(client, cfg.Update.Prerelease))
+		findings = append(findings, checkCodex(), checkUpdate(client, cfg.Update.Prerelease))
 	}
 
 	failed := false
