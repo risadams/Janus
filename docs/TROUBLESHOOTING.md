@@ -333,7 +333,8 @@ the guard".
 
 **A `400` in the Codex CLI saying `janus: the guard is on, and this
 request's body is compressed (zstd)`.** A ChatGPT sign-in compresses what
-it sends, and the guard cannot read it. Run the CLI with
+it sends, and the guard cannot read it. Start the CLI with `janus codex`,
+which turns compression off, or run it with
 `-c features.enable_request_compression=false`.
 
 **A `403` in the Codex CLI naming `guard.localOnly` or

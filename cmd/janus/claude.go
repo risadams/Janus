@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,10 +181,18 @@ func startClaude(name, provider string, args []string, stdin io.Reader, stdout, 
 }
 
 // splitClaudeArgs separates janus claude's own flags, which come first,
-// from Claude Code's. The split is at "--", or at the first argument that
-// is not one of janus claude's flags, so `janus claude --resume` passes
-// --resume to Claude Code rather than failing on it.
+// from Claude Code's.
 func splitClaudeArgs(args []string) (ours, theirs []string) {
+	return splitArgs(args, []string{"config", "provider"}, []string{"require"})
+}
+
+// splitArgs separates a launcher's own flags, which come first, from the
+// arguments of the program it runs. The split is at "--", or at the first
+// argument that is not one of the launcher's flags, so `janus claude
+// --resume` passes --resume to Claude Code rather than failing on it.
+// valued are the launcher's flags that take a value, and bools those that
+// do not.
+func splitArgs(args, valued, bools []string) (ours, theirs []string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -193,12 +202,12 @@ func splitClaudeArgs(args []string) (ours, theirs []string) {
 			return args[:i], args[i:]
 		}
 		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		switch name {
-		case "config", "provider":
+		switch {
+		case slices.Contains(valued, name):
 			if !hasValue && i+1 < len(args) {
 				i++
 			}
-		case "require", "h", "help":
+		case slices.Contains(bools, name), name == "h", name == "help":
 		default:
 			return args[:i], args[i:]
 		}

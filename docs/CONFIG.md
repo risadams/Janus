@@ -151,13 +151,36 @@ key, so a wrong key shows up only when OpenAI refuses it.
 ## The Codex CLI
 
 Janus passes OpenAI's Codex CLI's traffic through, unchanged, when the CLI
-is pointed at one of two paths on it. Until `janus codex` does this for
-you, give the path on the command line:
+is pointed at one of two paths on it. `janus codex` does that: run it in
+place of `codex`, with the same arguments.
 
 ```bash
-codex -c openai_base_url="http://127.0.0.1:8787/openai/v1"                  # signed in with an API key
-codex -c openai_base_url="http://127.0.0.1:8787/chatgpt/backend-api/codex"  # signed in with ChatGPT
+janus codex                      # the Codex CLI, through janus
+janus codex exec "fix the test"  # any of its arguments, passed on unchanged
+janus codex -require             # refuse to start if janus is not running
 ```
+
+It asks `codex login status` which login the CLI has, and starts it with
+two settings on its command line, so the CLI's own `config.toml` is never
+changed:
+
+- `-c openai_base_url="http://127.0.0.1:8787/openai/v1"` for an API key,
+  or `…/chatgpt/backend-api/codex` for a ChatGPT sign-in. A ChatGPT
+  sign-in is refused unless `codex.chatgpt` is on, since Janus would
+  refuse its requests. Other logins, such as Amazon Bedrock, are refused:
+  Janus has no path for them.
+- `-c features.enable_request_compression=false`, so the guard can read
+  what a ChatGPT sign-in sends.
+
+If Janus is not running, `janus codex` runs the Codex CLI straight to
+OpenAI and says so, unless the guard is on or `-require` is given; then
+it does not start it. `janus codex login` and `logout`, `help`,
+`completion`, `--help` and `--version` are run as they are, since they
+send no model turns. `janus doctor` says whether the Codex CLI is
+installed, and warns when its release is newer or older than the ones
+Janus was tested with.
+
+To point the CLI at Janus yourself, give the same settings to `codex`.
 
 ```json
 "codex": { "chatgpt": true }

@@ -117,7 +117,7 @@ var completionCases = []struct {
 	want []string
 }{
 	{"janus st", []string{"stats"}},
-	{"janus ", []string{"version", "stats", "doctor", "route", "replay", "audit", "mcp", "claude", "use", "local", "service", "update", "config", "completion"}},
+	{"janus ", []string{"version", "stats", "doctor", "route", "replay", "audit", "mcp", "claude", "codex", "use", "local", "service", "update", "config", "completion"}},
 	{"janus -", []string{"-config", "-listen", "-local", "-upstream"}},
 	{"janus stats -j", []string{"-json"}},
 	{"janus -config x.json st", []string{"stats"}},
@@ -129,6 +129,8 @@ var completionCases = []struct {
 	{"janus completion ", []string{"bash", "fish", "powershell", "zsh"}},
 	{"janus replay ", nil},
 	{"janus claude -- -", nil},
+	{"janus codex -", []string{"-config", "-require"}},
+	{"janus codex -- -", nil},
 }
 
 func writeScript(t *testing.T, shell string) string {
