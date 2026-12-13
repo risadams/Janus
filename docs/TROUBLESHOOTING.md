@@ -331,6 +331,15 @@ too large to check (over 32 MB), or still held a secret or local-only
 content after replacement. `janus audit` lists these under "Stopped by
 the guard".
 
+**A `400` in the Codex CLI saying `janus: the guard is on, and this
+request's body is compressed (zstd)`.** A ChatGPT sign-in compresses what
+it sends, and the guard cannot read it. Run the CLI with
+`-c features.enable_request_compression=false`.
+
+**A `403` in the Codex CLI naming `guard.localOnly` or
+`guard.keepFrom.openai`.** The guard cannot yet find local-only content
+in the Codex CLI's traffic, so it sends none of it while either is set.
+
 **Janus won't start: `openai.key is "env:OPENAI_API_KEY", and
 OPENAI_API_KEY is not set`.** A routing rule's `fallback` names `openai`,
 and Janus reads the key once, when it starts. Export the variable in the

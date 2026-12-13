@@ -201,23 +201,45 @@ func TestTheLedgerSaysWhenReasoningUsedTheWholeCap(t *testing.T) {
 	}
 }
 
-func TestTheCodexCLIsTrafficIsRefusedWhileTheGuardCannotCheckIt(t *testing.T) {
-	var reached atomic.Bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))
+func TestTheCodexCLIsTrafficIsRefusedWhenTheGuardCannotCheckWhatItIsAskedTo(t *testing.T) {
+	var reached atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
 	defer upstream.Close()
-	cfg := config.Default()
-	cfg.Codex.OpenAIBaseURL = upstream.URL + "/v1"
-	cfg.Features.Guard = true
-	w := httptest.NewRecorder()
-	newCodex(cfg, false, nil).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "features.guard") || reached.Load() {
-		t.Errorf("status %d, reached %v: %s", w.Code, reached.Load(), w.Body)
+	send := func(cfg config.Config) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		var redactor *guard.Redactor
+		if cfg.Guard.Redact {
+			redactor = guard.NewRedactor(newDetector(cfg)) // as main builds it
+		}
+		newCodex(cfg, redactor, false, nil).ServeHTTP(w,
+			httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
+		return w
+	}
+	base := config.Default()
+	base.Codex.OpenAIBaseURL = upstream.URL + "/v1"
+	base.Features.Guard = true
+
+	localOnly := base
+	localOnly.Guard.LocalOnly = config.LocalOnly{Markers: []string{"COMPANY CONFIDENTIAL"}}
+	keepFrom := base
+	keepFrom.Guard.KeepFrom = map[string]config.KeepFrom{"openai": {Everything: true}}
+	for name, cfg := range map[string]config.Config{"guard.localOnly": localOnly, "guard.keepFrom.openai": keepFrom} {
+		if w := send(cfg); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), name) {
+			t.Errorf("%s: status %d: %s", name, w.Code, w.Body)
+		}
+	}
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("%d requests reached OpenAI", n)
 	}
 
-	cfg.Features.Guard = false
-	w = httptest.NewRecorder()
-	newCodex(cfg, false, nil).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
-	if !reached.Load() {
-		t.Errorf("with the guard off, the request did not reach OpenAI: status %d", w.Code)
+	// Secrets alone the guard can check, whether it replaces them or only
+	// reports them.
+	for _, redact := range []bool{false, true} {
+		cfg := base
+		cfg.Guard.Redact = redact
+		send(cfg)
+	}
+	if n := reached.Load(); n != 2 {
+		t.Errorf("with only secrets to look for, %d of 2 requests reached OpenAI", n)
 	}
 }

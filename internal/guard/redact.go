@@ -158,11 +158,30 @@ var ErrStillPresent = errors.New("a secret was found in the request and could no
 // after replacing, it returns an error and the caller must not send the
 // request upstream.
 func (r *Redactor) Redact(body []byte) (*Redaction, error) {
+	return r.redact(body, anthropicTexts)
+}
+
+// texts calls visit with each part of a request body that carries text
+// from the user's machine, and where that part is, or says why the body
+// cannot be read.
+type texts func(body []byte, visit func(where, text string)) error
+
+// anthropicTexts is texts for a Messages request.
+func anthropicTexts(body []byte, visit func(where, text string)) error {
 	req, err := anthropic.ParseRequest(body)
 	if err != nil {
+		return err
+	}
+	textOf(req, visit)
+	return nil
+}
+
+// redact is Redact for a body whose texts walk finds.
+func (r *Redactor) redact(body []byte, walk texts) (*Redaction, error) {
+	var found found
+	if err := r.Detector.scanTexts(body, walk, &found); err != nil {
 		return nil, fmt.Errorf("the request could not be read to check it for secrets: %w", err)
 	}
-	found := r.Detector.secretsIn(req)
 
 	r.mu.Lock()
 	for value, kind := range found.values {
@@ -211,12 +230,10 @@ func (r *Redactor) Redact(body []byte) (*Redaction, error) {
 	}
 
 	// Check the result the way an attacker would: read it back and look.
-	check, err := anthropic.ParseRequest(out)
-	if err != nil {
+	var all strings.Builder
+	if err := walk(out, func(_ string, text string) { all.WriteString(text); all.WriteString("\n") }); err != nil {
 		return nil, fmt.Errorf("replacing secrets left the request unreadable: %w", err)
 	}
-	var all strings.Builder
-	textOf(check, func(_ string, text string) { all.WriteString(text); all.WriteString("\n") })
 	remaining := all.String()
 	for _, value := range secrets {
 		if strings.Contains(remaining, value) {
@@ -324,8 +341,18 @@ type found struct {
 
 // secretsIn is ScanRequest that also returns what it found.
 func (d *Detector) secretsIn(req *anthropic.Request) found {
-	f := found{report: Report{Kinds: map[string]int{}}, values: map[string]string{}}
-	textOf(req, func(where, text string) {
+	var f found
+	_ = d.scanTexts(nil, func(_ []byte, visit func(where, text string)) error { // cannot fail
+		textOf(req, visit)
+		return nil
+	}, &f)
+	return f
+}
+
+// scanTexts scans every text walk finds in body, into f.
+func (d *Detector) scanTexts(body []byte, walk texts, f *found) error {
+	*f = found{report: Report{Kinds: map[string]int{}}, values: map[string]string{}}
+	return walk(body, func(where, text string) {
 		hits := d.Scan(text)
 		if len(hits) == 0 {
 			return
@@ -337,5 +364,4 @@ func (d *Detector) secretsIn(req *anthropic.Request) found {
 		}
 		f.report.Where = append(f.report.Where, where)
 	})
-	return f
 }

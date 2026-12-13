@@ -17,14 +17,11 @@ import (
 // next piece shows whether it is. Events that cannot involve a placeholder
 // pass through as the exact bytes they arrived in.
 type Restorer struct {
-	src io.ReadCloser
-	rd  *Redaction
+	events
+	rd *Redaction
 
-	in      []byte         // input not yet a whole event
-	out     []byte         // output not yet read
 	pending map[int]string // per content block, the tail held back
 	kind    map[int]string // per content block, the delta type last seen
-	stopped bool
 
 	// Restored counts placeholders replaced so far.
 	Restored int
@@ -35,47 +32,70 @@ type Restorer struct {
 
 // Restore returns body with secrets put back as it is read.
 func (rd *Redaction) Restore(body io.ReadCloser) *Restorer {
-	return &Restorer{src: body, rd: rd, pending: map[int]string{}, kind: map[int]string{}}
+	r := &Restorer{rd: rd, pending: map[int]string{}, kind: map[int]string{}}
+	r.src = body
+	return r
 }
 
-func (r *Restorer) Close() error { return r.src.Close() }
+func (r *Restorer) Read(p []byte) (int, error) { return r.read(p, r.handle, nil) }
 
-func (r *Restorer) Read(p []byte) (int, error) {
-	for len(r.out) == 0 {
-		if r.stopped {
+// Outcome is how many placeholders were restored, and why the stream was
+// stopped, if it was.
+func (r *Restorer) Outcome() (int, error) { return r.Restored, r.Err }
+
+// events reads a stream of server-sent events and hands each whole event
+// to a handler, which appends what is to go on to out. It is what a
+// restorer of either API's stream is built on.
+type events struct {
+	src     io.ReadCloser
+	in      []byte // input not yet a whole event
+	out     []byte // output not yet read
+	stopped bool
+}
+
+func (e *events) Close() error { return e.src.Close() }
+
+// read fills p from out, handling events as they arrive. finish, if set,
+// runs once when the input ends, before what is left of it is passed on.
+func (e *events) read(p []byte, handle func(event []byte), finish func()) (int, error) {
+	for len(e.out) == 0 {
+		if e.stopped {
 			return 0, io.EOF
 		}
 		buf := make([]byte, 32<<10)
-		n, err := r.src.Read(buf)
-		r.in = append(r.in, buf[:n]...)
-		r.drain()
+		n, err := e.src.Read(buf)
+		e.in = append(e.in, buf[:n]...)
+		e.drain(handle)
 		if err != nil {
-			if !r.stopped {
-				// Whatever is left is not a whole event; pass it on.
-				r.out = append(r.out, r.in...)
-				r.in = nil
+			if !e.stopped && finish != nil {
+				finish()
 			}
-			if len(r.out) == 0 {
+			if !e.stopped {
+				// Whatever is left is not a whole event; pass it on.
+				e.out = append(e.out, e.in...)
+				e.in = nil
+			}
+			if len(e.out) == 0 {
 				return 0, err
 			}
-			r.stopped = true
+			e.stopped = true
 		}
 	}
-	n := copy(p, r.out)
-	r.out = r.out[n:]
+	n := copy(p, e.out)
+	e.out = e.out[n:]
 	return n, nil
 }
 
 // drain handles every whole event in the input.
-func (r *Restorer) drain() {
-	for !r.stopped {
-		end, sep := eventEnd(r.in)
+func (e *events) drain(handle func(event []byte)) {
+	for !e.stopped {
+		end, sep := eventEnd(e.in)
 		if end < 0 {
 			return
 		}
-		event := r.in[:end+sep]
-		r.in = r.in[end+sep:]
-		r.handle(event)
+		event := e.in[:end+sep]
+		e.in = e.in[end+sep:]
+		handle(event)
 	}
 }
 

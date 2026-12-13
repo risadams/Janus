@@ -19,6 +19,7 @@ import (
 	"github.com/risadams/janus/internal/anthropic"
 	"github.com/risadams/janus/internal/backend"
 	"github.com/risadams/janus/internal/guard"
+	"github.com/risadams/janus/internal/responses"
 	"github.com/risadams/janus/internal/transform"
 )
 
@@ -204,6 +205,32 @@ func (ex Exchange) IsMessages() bool {
 	return ex.Method == http.MethodPost && ex.Path == "/v1/messages"
 }
 
+// Screen is the guard for another client's API (Options.Screen).
+type Screen struct {
+	// Applies reports whether a request carries content to check. One
+	// that does not, such as a GET, is passed as it is.
+	Applies func(r *http.Request) bool
+	// Unreadable says why a request that applies cannot be checked, such
+	// as for a compressed body, or "" if it can. Such a request is
+	// refused, not sent.
+	Unreadable func(r *http.Request) string
+	// Redact replaces the secrets in a request's body; an error means the
+	// request could not be checked and must not be sent.
+	Redact func(body []byte) (*guard.Redaction, error)
+	// Restore puts secrets back in an answer as it streams.
+	Restore func(rd *guard.Redaction, body io.ReadCloser) Restoring
+	// RestoreJSON puts them back in an answer that is not streamed.
+	RestoreJSON func(rd *guard.Redaction, body []byte) ([]byte, int, error)
+}
+
+// Restoring is an answer having secrets put back as it is read.
+type Restoring interface {
+	io.ReadCloser
+	// Outcome is how many were put back, and why the answer was stopped,
+	// if it was.
+	Outcome() (restored int, err error)
+}
+
 // Options configures the proxy handler.
 type Options struct {
 	// Upstream is where everything goes unless Plan says otherwise.
@@ -248,6 +275,11 @@ type Options struct {
 	// (guard.keepFrom, #406). It is the guard's last word, whatever the
 	// plan: a request it bars is not sent, and the client is told why.
 	Barred func(backend string, req *anthropic.Request) string
+	// Screen, when set, is how the guard checks the requests of a client
+	// that does not speak the Messages API, the Codex CLI's (#390), in
+	// Redactor's place: their bodies are read whole, their secrets
+	// replaced before they are sent, and put back in the answer.
+	Screen *Screen
 	// ErrorBody, when set, writes the errors janus answers with itself in
 	// the shape of the API its client speaks: OpenAI's for the Codex CLI
 	// (#388). Nil is the Anthropic API's shape. kind is an Anthropic error
@@ -371,8 +403,11 @@ const maxKept = 32 << 20
 const maxFailedBody = 64 << 10
 
 type exchangeState struct {
-	messages       bool
-	keep           bool
+	messages bool
+	keep     bool
+	// screened marks a request Options.Screen checked: its answer is
+	// restored by the screen's own restorer.
+	screened       bool
 	plan           Plan
 	observation    *observation
 	unread         string
@@ -392,7 +427,7 @@ type exchangeState struct {
 	// report; restorer is the response stream being restored.
 	redaction *guard.Redaction
 	guard     *Guard
-	restorer  *guard.Restorer
+	restorer  Restoring
 	// sent is the body last handed to a backend, if it was not the
 	// client's own.
 	sent []byte
@@ -556,17 +591,30 @@ func New(opts Options) http.Handler {
 				}
 			}
 			resp.Body = &observedBody{ReadCloser: resp.Body, state: state}
-			if rd := state.redaction; rd.Active() && state.messages && resp.StatusCode == http.StatusOK {
+			if rd := state.redaction; rd.Active() && (state.messages || state.screened) && resp.StatusCode == http.StatusOK {
 				// Restoring wraps the observed body: the ledger and the
 				// capture see what the upstream really sent, placeholders
 				// and all, and only the client gets the secrets back.
-				if isEventStream(resp.Header) {
-					state.restorer = rd.Restore(resp.Body)
+				restore, restoreJSON := func(body io.ReadCloser) Restoring { return rd.Restore(body) }, rd.RestoreJSON
+				if state.screened {
+					restore = func(body io.ReadCloser) Restoring { return opts.Screen.Restore(rd, body) }
+					restoreJSON = func(body []byte) ([]byte, int, error) { return opts.Screen.RestoreJSON(rd, body) }
+				}
+				if state.screened && responses.Opaque(resp.Header.Get("Content-Encoding")) {
+					// An answer Janus cannot read cannot have its secrets
+					// put back; a tool call in it would run with a
+					// placeholder where a secret should be.
+					restoreJSON = func([]byte) ([]byte, int, error) {
+						return nil, 0, fmt.Errorf("the answer is compressed (%s), so the secrets in it could not be put back", resp.Header.Get("Content-Encoding"))
+					}
+				}
+				if isEventStream(resp.Header) && !(state.screened && responses.Opaque(resp.Header.Get("Content-Encoding"))) {
+					state.restorer = restore(resp.Body)
 					resp.Body = state.restorer
 				} else {
 					raw, _ := io.ReadAll(resp.Body)
 					_ = resp.Body.Close() // fully read; what was read is what is restored
-					restored, n, err := rd.RestoreJSON(raw)
+					restored, n, err := restoreJSON(raw)
 					if err != nil {
 						state.guard.Blocked = err.Error()
 						restored = shape("api_error", fmt.Sprintf("janus: %v. The answer was withheld so that nothing acts on it; try again.", err))
@@ -577,6 +625,9 @@ func New(opts Options) http.Handler {
 					resp.Body = io.NopCloser(bytes.NewReader(restored))
 					resp.ContentLength = int64(len(restored))
 					resp.Header.Set("Content-Length", strconv.Itoa(len(restored)))
+					if err != nil {
+						resp.Header.Del("Content-Encoding")
+					}
 				}
 			}
 			// Renaming wraps the observed body, so the ledger sees the
@@ -730,6 +781,20 @@ func New(opts Options) http.Handler {
 				r.Body = io.NopCloser(bytes.NewReader(send))
 				r.ContentLength = int64(len(send))
 			}
+		case opts.Screen != nil && opts.Screen.Applies(r):
+			if why := opts.Screen.Unreadable(r); why != "" {
+				state.guard = &Guard{Blocked: why}
+				refusal = &Refusal{Status: http.StatusBadRequest, Type: "invalid_request_error",
+					Message: "janus: " + why + ". It was not sent.", Route: "none", Reason: "guard: " + why + "; not sent"}
+				break
+			}
+			if r.Body != nil {
+				original, truncated = readUpTo(r.Body, maxKept)
+			}
+			if original == nil {
+				original = []byte{}
+			}
+			inspectOnly, state.screened = true, true
 		case (opts.Redactor != nil || opts.Policy != nil) && isCountTokens(r) && r.Body != nil:
 			// Token counting sends the same content upstream as the
 			// request it is counting for, so it is checked the same way.
@@ -802,7 +867,11 @@ func New(opts Options) http.Handler {
 					state.sent = body
 				}
 			}
-			if opts.Redactor == nil {
+			redact := func(body []byte) (*guard.Redaction, error) { return opts.Redactor.Redact(body) }
+			switch {
+			case state.screened:
+				redact = opts.Screen.Redact
+			case opts.Redactor == nil:
 				return body, nil
 			}
 			if state.guard == nil {
@@ -811,7 +880,7 @@ func New(opts Options) http.Handler {
 			if truncated {
 				return nil, errors.New("the request is too large to check for secrets")
 			}
-			rd, err := opts.Redactor.Redact(body)
+			rd, err := redact(body)
 			if err != nil {
 				return nil, err
 			}
@@ -984,9 +1053,9 @@ func New(opts Options) http.Handler {
 			}
 			if g := state.guard; g != nil {
 				if rs := state.restorer; rs != nil {
-					g.Restored = rs.Restored
-					if rs.Err != nil {
-						g.Blocked = rs.Err.Error()
+					var err error
+					if g.Restored, err = rs.Outcome(); err != nil {
+						g.Blocked = err.Error()
 					}
 				}
 				ex.Guard = g

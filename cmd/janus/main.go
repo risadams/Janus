@@ -40,6 +40,7 @@ import (
 	"github.com/risadams/janus/internal/ledger"
 	"github.com/risadams/janus/internal/openai"
 	"github.com/risadams/janus/internal/proxy"
+	"github.com/risadams/janus/internal/responses"
 	"github.com/risadams/janus/internal/route"
 	"github.com/risadams/janus/internal/shadow"
 	"github.com/risadams/janus/internal/transform"
@@ -297,7 +298,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		},
 	})
-	handler = codex.Route(handler, newCodex(cfg, captures != nil, func(ex proxy.Exchange) {
+	handler = codex.Route(handler, newCodex(cfg, redactor, captures != nil, func(ex proxy.Exchange) {
 		record(ex, led, captures, detector, console)
 	}))
 	handler = withControl(handler, router)
@@ -700,21 +701,42 @@ func nextStep(cause string) string {
 // Requests that only ever went to the local model are not scanned: they
 // did not leave the machine's own network.
 // newCodex is the handler for the Codex CLI's traffic (#388): passed
-// through to OpenAI, or to ChatGPT when codex.chatgpt allows it, and
-// refused while the guard is on, since the guard cannot read it yet.
-func newCodex(cfg config.Config, keepBodies bool, done func(proxy.Exchange)) http.Handler {
+// through to OpenAI, or to ChatGPT when codex.chatgpt allows it, with its
+// secrets replaced when the guard is on (#390). The guard cannot yet tell
+// local-only content in it, so with guard.localOnly or a keepFrom for
+// OpenAI set, none of it is sent.
+func newCodex(cfg config.Config, redactor *guard.Redactor, keepBodies bool, done func(proxy.Exchange)) http.Handler {
 	// Validate has already established that these parse.
 	toOpenAI, _ := url.Parse(cfg.Codex.OpenAIURL())
 	toChatGPT, _ := url.Parse(cfg.Codex.ChatGPTURL())
 	opts := codex.Options{OpenAI: toOpenAI, ChatGPT: toChatGPT, SignIn: cfg.Codex.ChatGPT, KeepBodies: keepBodies, Done: done}
-	if cfg.Features.Guard {
-		opts.Refuse = "janus: the guard is on, and it does not check the Codex CLI's traffic yet, so none of it is sent. " +
-			"Turn features.guard off in janus.config.json to pass the Codex CLI's traffic through unchecked"
+	if !cfg.Features.Guard {
+		return codex.Handler(opts)
+	}
+	opts.Redactor = redactor
+	var unchecked []string
+	if cfg.Guard.LocalOnly.On() {
+		unchecked = append(unchecked, "guard.localOnly")
+	}
+	if _, ok := cfg.Guard.KeepFrom[route.RouteOpenAI]; ok {
+		unchecked = append(unchecked, "guard.keepFrom.openai")
+	}
+	if len(unchecked) > 0 {
+		opts.Refuse = "janus: " + strings.Join(unchecked, " and ") + " cannot yet be checked in the Codex CLI's traffic, so none of it is sent. " +
+			"Remove " + strings.Join(unchecked, " and ") + " from janus.config.json to pass the Codex CLI's traffic with only its secrets replaced"
 	}
 	return codex.Handler(opts)
 }
 
 func scanForSecrets(detector *guard.Detector, ex proxy.Exchange) (guard.Report, bool) {
+	if _, codex := route.CodexPath(ex.Path); codex {
+		// The Codex CLI's traffic, detect only: what reached OpenAI.
+		if detector == nil || ex.Backend == "none" || len(ex.RequestBody) == 0 || ex.RequestTruncated || responses.Opaque(ex.Header.Get("Content-Encoding")) {
+			return guard.Report{}, false
+		}
+		report, err := detector.ScanResponses(ex.RequestBody)
+		return report, err == nil
+	}
 	wentUpstream := ex.Backend == "upstream" || (ex.Attempt != nil && ex.Attempt.Backend == "upstream")
 	if detector == nil || !ex.IsMessages() || !wentUpstream || len(ex.RequestBody) == 0 || ex.RequestTruncated {
 		return guard.Report{}, false
