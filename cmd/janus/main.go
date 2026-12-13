@@ -708,28 +708,16 @@ func nextStep(cause string) string {
 // did not leave the machine's own network.
 // newCodex is the handler for the Codex CLI's traffic (#388): passed
 // through to OpenAI, or to ChatGPT when codex.chatgpt allows it, with its
-// secrets replaced when the guard is on (#390). The guard cannot yet tell
-// local-only content in it, so with guard.localOnly or a keepFrom for
-// OpenAI set, none of it is sent.
+// secrets replaced when the guard is on (#390), and its local-only content
+// withheld or kept from OpenAI as guard.localOnly and guard.keepFrom say
+// (#485).
 func newCodex(cfg config.Config, router *route.Router, redactor *guard.Redactor, keepBodies bool, done func(proxy.Exchange)) http.Handler {
 	// Validate has already established that these parse.
 	toOpenAI, _ := url.Parse(cfg.Codex.OpenAIURL())
 	toChatGPT, _ := url.Parse(cfg.Codex.ChatGPTURL())
 	opts := codex.Options{OpenAI: toOpenAI, ChatGPT: toChatGPT, SignIn: cfg.Codex.ChatGPT, KeepBodies: keepBodies, Done: done, Router: router}
-	if !cfg.Features.Guard {
-		return codex.Handler(opts)
-	}
-	opts.Redactor = redactor
-	var unchecked []string
-	if cfg.Guard.LocalOnly.On() {
-		unchecked = append(unchecked, "guard.localOnly")
-	}
-	if _, ok := cfg.Guard.KeepFrom[route.RouteOpenAI]; ok {
-		unchecked = append(unchecked, "guard.keepFrom.openai")
-	}
-	if len(unchecked) > 0 {
-		opts.Refuse = "janus: " + strings.Join(unchecked, " and ") + " cannot yet be checked in the Codex CLI's traffic, so none of it is sent. " +
-			"Remove " + strings.Join(unchecked, " and ") + " from janus.config.json to pass the Codex CLI's traffic with only its secrets replaced"
+	if cfg.Features.Guard {
+		opts.Redactor, opts.LocalOnly, opts.KeepFrom = redactor, newPolicy(cfg), newKeepFrom(cfg)
 	}
 	return codex.Handler(opts)
 }

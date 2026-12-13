@@ -215,8 +215,22 @@ type Screen struct {
 	// refused, not sent.
 	Unreadable func(r *http.Request) string
 	// Redact replaces the secrets in a request's body; an error means the
-	// request could not be checked and must not be sent.
+	// request could not be checked and must not be sent. Nil leaves them,
+	// for a guard that only keeps local-only content back.
 	Redact func(body []byte) (*guard.Redaction, error)
+	// LocalOnly, when set, finds the content in a request's body that
+	// must not leave the machine, as the local-only policy does for
+	// Claude Code's: why the request holds some, and which protected
+	// files it quotes lines of. An error means it could not be checked,
+	// and the request is refused.
+	LocalOnly func(r *http.Request, body []byte) (reasons, quoted []string, err error)
+	// Withhold replaces that content with notices before the body leaves
+	// for a remote backend, and says how many pieces it replaced. An
+	// error means some could not be, and the request is not sent.
+	Withhold func(body []byte) (out []byte, withheld int, err error)
+	// Barred says why a body may not go to the named remote backend, as
+	// Options.Barred does for Claude Code's, or "" if it may.
+	Barred func(backend string, body []byte) string
 	// Restore puts secrets back in an answer as it streams.
 	Restore func(rd *guard.Redaction, body io.ReadCloser) Restoring
 	// RestoreJSON puts them back in an answer that is not streamed.
@@ -827,6 +841,28 @@ func New(opts Options) http.Handler {
 				original = []byte{}
 			}
 			inspectOnly, state.screened = true, screened
+			if screened && opts.Screen.LocalOnly != nil {
+				var reasons, quoted []string
+				err := errors.New("the request is too large to check for local-only content")
+				if !truncated {
+					reasons, quoted, err = opts.Screen.LocalOnly(r, original)
+				}
+				switch {
+				case err != nil:
+					// A request that cannot be checked is not sent.
+					state.guard = &Guard{Blocked: err.Error()}
+					refusal = &Refusal{Status: http.StatusInternalServerError, Type: "api_error",
+						Message: fmt.Sprintf("janus: %v. The request was not sent.", err), Route: "none", Reason: "local-only policy: " + err.Error()}
+				case len(reasons)+len(quoted) > 0:
+					// Withheld, whatever the policy's action: the Codex CLI
+					// has no local-only route of its own.
+					state.guard = &Guard{LocalOnly: append(reasons, quoted...)}
+					state.withhold = true
+				}
+				if refusal != nil {
+					break
+				}
+			}
 			if opts.PlanBody != nil && opts.PlanBody.Applies(r) && !truncated {
 				if plan, refused := opts.PlanBody.Plan(r.Context(), r.Header, original); refused != nil {
 					refusal = refused
@@ -890,7 +926,11 @@ func New(opts Options) http.Handler {
 			if !remote(plan.Backend) {
 				return body, nil
 			}
-			if opts.Barred != nil {
+			if state.screened && opts.Screen.Barred != nil {
+				if why := opts.Screen.Barred(plan.Backend.Name(), body); why != "" {
+					return nil, errors.New(why)
+				}
+			} else if opts.Barred != nil && !state.screened {
 				req, err := anthropic.ParseRequest(body)
 				if err != nil {
 					return nil, fmt.Errorf("the request could not be read to check where it may go: %w", err)
@@ -899,7 +939,17 @@ func New(opts Options) http.Handler {
 					return nil, errors.New(why)
 				}
 			}
-			if state.withhold {
+			if state.withhold && state.screened {
+				out, withheld, err := opts.Screen.Withhold(body)
+				if err != nil {
+					return nil, err
+				}
+				state.guard.Withheld = withheld
+				if withheld > 0 {
+					body = out
+					state.sent = body
+				}
+			} else if state.withhold {
 				// The body is checked again as it stands now, since
 				// planning may have rewritten it since the first check.
 				req, err := anthropic.ParseRequest(body)
@@ -917,9 +967,9 @@ func New(opts Options) http.Handler {
 			}
 			redact := func(body []byte) (*guard.Redaction, error) { return opts.Redactor.Redact(body) }
 			switch {
-			case state.screened:
+			case state.screened && opts.Screen.Redact != nil:
 				redact = opts.Screen.Redact
-			case opts.Redactor == nil:
+			case state.screened, opts.Redactor == nil:
 				return body, nil
 			}
 			if state.guard == nil {

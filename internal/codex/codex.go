@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -60,10 +61,14 @@ type Options struct {
 	// CLI, so that a local model can stand in when the CLI's upstream
 	// cannot answer (#392). Nil sends every request to the upstream.
 	Router *route.Router
-	// Refuse, when set, refuses every request with this message, sending
-	// nothing: the guard fails closed when asked to keep back what it
-	// cannot yet find in the Codex CLI's traffic.
-	Refuse string
+	// LocalOnly, when set, is the local-only policy (guard.localOnly):
+	// what it protects is replaced with a notice before a request leaves
+	// for the CLI's upstream, and a request it cannot check is refused
+	// (#485). A local model standing in is sent it as it is.
+	LocalOnly *guard.Policy
+	// KeepFrom, when set, is guard.keepFrom: a request holding what it
+	// keeps from OpenAI is not sent to OpenAI or to ChatGPT.
+	KeepFrom *guard.KeepFrom
 }
 
 // Owns reports whether a request's path is one of the Codex CLI's.
@@ -102,7 +107,7 @@ func Handler(opts Options) http.Handler {
 			KeepBodies: opts.KeepBodies,
 			// The ledger reads each request's body to classify it (#389).
 			KeepRequests: true,
-			Screen:       screen(opts.Redactor),
+			Screen:       screen(opts),
 			Observe:      observe,
 			ErrorBody:    ErrorBody,
 			Done: func(ex proxy.Exchange) {
@@ -126,8 +131,6 @@ func Handler(opts Options) http.Handler {
 			return
 		}
 		switch {
-		case opts.Refuse != "":
-			writeError(w, http.StatusForbidden, "permission_error", opts.Refuse)
 		case under(r.URL.Path, PathOpenAI):
 			toOpenAI.ServeHTTP(w, r)
 		case !opts.SignIn:
@@ -202,25 +205,42 @@ func stopReason(s responses.Summary) string {
 // off. Every request with a body is checked: a turn, a compaction, a
 // memory summary. A body Janus cannot read is refused, never sent
 // unchecked.
-func screen(redactor *guard.Redactor) *proxy.Screen {
-	if redactor == nil {
+func screen(opts Options) *proxy.Screen {
+	if opts.Redactor == nil && opts.LocalOnly == nil && opts.KeepFrom == nil {
 		return nil
 	}
-	return &proxy.Screen{
+	s := &proxy.Screen{
 		Applies: func(r *http.Request) bool {
 			return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
 		},
 		Unreadable: func(r *http.Request) string {
 			if encoding := r.Header.Get("Content-Encoding"); responses.Opaque(encoding) {
-				return "the guard is on, and this request's body is compressed (" + encoding + "), so it cannot be checked for secrets. " +
+				return "the guard is on, and this request's body is compressed (" + encoding + "), so the guard cannot check it. " +
 					"Start it with janus codex, which turns compression off, or run it with -c features.enable_request_compression=false"
 			}
 			return ""
 		},
-		Redact:      redactor.RedactResponses,
-		Restore:     func(rd *guard.Redaction, body io.ReadCloser) proxy.Restoring { return rd.RestoreResponses(body) },
-		RestoreJSON: func(rd *guard.Redaction, body []byte) ([]byte, int, error) { return rd.RestoreResponsesJSON(body) },
 	}
+	if opts.Redactor != nil {
+		s.Redact = opts.Redactor.RedactResponses
+		s.Restore = func(rd *guard.Redaction, body io.ReadCloser) proxy.Restoring { return rd.RestoreResponses(body) }
+		s.RestoreJSON = func(rd *guard.Redaction, body []byte) ([]byte, int, error) { return rd.RestoreResponsesJSON(body) }
+	}
+	if policy := opts.LocalOnly; policy != nil {
+		s.LocalOnly = func(r *http.Request, body []byte) (reasons, quoted []string, err error) {
+			m, err := policy.CheckResponses(body)
+			if err != nil {
+				return nil, nil, fmt.Errorf("guard.localOnly cannot be checked in this request: %w", err)
+			}
+			return m.Reasons, m.Quoted, nil
+		}
+		s.Withhold = policy.WithholdResponses
+	}
+	if keep := opts.KeepFrom; keep != nil {
+		// ChatGPT's Codex backend is OpenAI's too.
+		s.Barred = func(_ string, body []byte) string { return keep.BarredResponses(route.RouteOpenAI, body) }
+	}
+	return s
 }
 
 // upgrade reports whether r asks to become a WebSocket.

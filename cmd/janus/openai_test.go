@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 
 	"github.com/risadams/janus/internal/anthropic"
@@ -201,45 +201,50 @@ func TestTheLedgerSaysWhenReasoningUsedTheWholeCap(t *testing.T) {
 	}
 }
 
-func TestTheCodexCLIsTrafficIsRefusedWhenTheGuardCannotCheckWhatItIsAskedTo(t *testing.T) {
-	var reached atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Add(1) }))
+func TestTheCodexCLIsTrafficFollowsLocalOnlyAndKeepFrom(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(body))
+		mu.Unlock()
+	}))
 	defer upstream.Close()
-	send := func(cfg config.Config) *httptest.ResponseRecorder {
+	send := func(cfg config.Config, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		var redactor *guard.Redactor
 		if cfg.Guard.Redact {
 			redactor = guard.NewRedactor(newDetector(cfg)) // as main builds it
 		}
 		newCodex(cfg, nil, redactor, false, nil).ServeHTTP(w,
-			httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"input":"hi"}`)))
+			httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(body)))
 		return w
 	}
 	base := config.Default()
 	base.Codex.OpenAIBaseURL = upstream.URL + "/v1"
 	base.Features.Guard = true
 
+	// guard.localOnly: what it protects is withheld, the rest is sent.
 	localOnly := base
 	localOnly.Guard.LocalOnly = config.LocalOnly{Markers: []string{"COMPANY CONFIDENTIAL"}}
-	keepFrom := base
-	keepFrom.Guard.KeepFrom = map[string]config.KeepFrom{"openai": {Everything: true}}
-	for name, cfg := range map[string]config.Config{"guard.localOnly": localOnly, "guard.keepFrom.openai": keepFrom} {
-		if w := send(cfg); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), name) {
-			t.Errorf("%s: status %d: %s", name, w.Code, w.Body)
-		}
+	if w := send(localOnly, `{"input":"COMPANY CONFIDENTIAL: the bid is four million"}`); w.Code != http.StatusOK {
+		t.Fatalf("guard.localOnly: status %d: %s", w.Code, w.Body)
 	}
-	if n := reached.Load(); n != 0 {
-		t.Fatalf("%d requests reached OpenAI", n)
+	if len(bodies) != 1 || strings.Contains(bodies[0], "four million") || !strings.Contains(bodies[0], "Withheld by janus") {
+		t.Errorf("guard.localOnly: OpenAI was sent %q", bodies)
 	}
 
-	// Secrets alone the guard can check, whether it replaces them or only
-	// reports them.
-	for _, redact := range []bool{false, true} {
-		cfg := base
-		cfg.Guard.Redact = redact
-		send(cfg)
+	// guard.keepFrom.openai: a request it bars is not sent at all.
+	keepFrom := base
+	keepFrom.Guard.KeepFrom = map[string]config.KeepFrom{"openai": {Markers: []string{"COMPANY CONFIDENTIAL"}}}
+	if w := send(keepFrom, `{"input":"COMPANY CONFIDENTIAL: the bid"}`); w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "guard.keepFrom.openai") {
+		t.Errorf("guard.keepFrom.openai: status %d: %s", w.Code, w.Body)
 	}
-	if n := reached.Load(); n != 2 {
-		t.Errorf("with only secrets to look for, %d of 2 requests reached OpenAI", n)
+	if w := send(keepFrom, `{"input":"hello"}`); w.Code != http.StatusOK {
+		t.Errorf("guard.keepFrom.openai kept a request it does not name: status %d: %s", w.Code, w.Body)
+	}
+	if len(bodies) != 2 {
+		t.Errorf("%d requests reached OpenAI, want the withheld one and the plain one", len(bodies))
 	}
 }

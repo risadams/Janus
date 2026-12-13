@@ -192,9 +192,20 @@ message starting `janus:`, when:
 - the request is on the ChatGPT path and `codex.chatgpt` is off;
 - the guard is on and cannot check the request: its body is compressed,
   or does not read as JSON;
-- `guard.localOnly`, or a `guard.keepFrom` for `openai`, is set: the guard
-  cannot yet find local-only content in this traffic, so none of it is
-  sent.
+- `guard.localOnly` is set and the request cannot be checked against
+  it: a memory summary, which is not a Responses request, or a marker
+  where Janus cannot withhold it (the instructions, or a kind of item it
+  does not know);
+- a `guard.keepFrom` for `openai` names something in the request.
+
+With `guard.localOnly` set, local-only content is replaced with a notice
+before a request leaves, as for Claude Code under `withhold`: a call's
+output when the call read a protected file, a patch to a protected file
+and its output, a command you ran with `!` that read one, a text or a
+call's output carrying a marker, and the lines of a search that quote a
+protected file. Only the items holding it are rewritten; every other
+byte is sent as the CLI sent it, and the same turn always comes out the
+same, so OpenAI's cache still holds.
 
 With `guard.redact` on, secrets are replaced in what the Codex CLI sends
 and put back in what OpenAI answers, as for Claude Code (below): in the

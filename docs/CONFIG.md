@@ -208,10 +208,12 @@ reports the secrets in what it sends, and `guard.redact` replaces them
 and puts them back in the answer ([the guard](GUARD.md#the-codex-cli)).
 With the guard on, a ChatGPT sign-in's compressed requests are refused,
 since they cannot be checked; run the CLI with
-`-c features.enable_request_compression=false`. The guard cannot yet find
-local-only content in the Codex CLI's traffic, so with `guard.localOnly`,
-or a `guard.keepFrom` for `openai`, none of it is sent
-([what Janus changes](WHAT-JANUS-CHANGES.md#the-codex-clis-traffic)).
+`-c features.enable_request_compression=false`. `guard.localOnly` covers
+the CLI too: what it protects is replaced with a notice before a request
+leaves for OpenAI or ChatGPT, whichever `action` it has, since the CLI
+has no local-only route. A `guard.keepFrom` for `openai` keeps what it
+names from both of the CLI's upstreams
+([the guard](GUARD.md#the-codex-cli)).
 
 ## Logs
 

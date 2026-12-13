@@ -238,7 +238,7 @@ func TestWithTheGuardOnTheUpstreamGetsPlaceholdersAndLMStudioStandsIn(t *testing
 	exchanges := make(chan proxy.Exchange, 1)
 	handler := Handler(Options{
 		OpenAI: mustURL(t, upstream.URL+"/v1"), ChatGPT: mustURL(t, upstream.URL), Router: standInRouter(local),
-		Redactor: guard.NewRedactor(&guard.Detector{}), Done: func(ex proxy.Exchange) { exchanges <- ex },
+		Redactor: guard.NewRedactor(&guard.Detector{}), LocalOnly: codexPolicy(t), Done: func(ex proxy.Exchange) { exchanges <- ex },
 	})
 	w := post(t, handler, "/openai/v1/responses", seededTurn(), apiKey())
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"model":"qwen/qwen3.8-27b"`) {
@@ -247,10 +247,17 @@ func TestWithTheGuardOnTheUpstreamGetsPlaceholdersAndLMStudioStandsIn(t *testing
 	if leaks := leaksIn(upstreamGot); len(leaks) > 0 {
 		t.Errorf("the upstream was sent %d secrets", len(leaks))
 	}
+	if leaks := localOnlyIn(upstreamGot); len(leaks) > 0 {
+		t.Errorf("the upstream was sent local-only content: %q", leaks)
+	}
 	// The local model is not guarded, as it is not for Claude Code: what
 	// it is sent stays off the internet.
-	if sent := <-lmGot; len(leaksIn([]byte(sent.body))) == 0 {
+	sent := <-lmGot
+	if len(leaksIn([]byte(sent.body))) == 0 {
 		t.Error("LM Studio was sent placeholders, which it cannot answer about")
+	}
+	if got := localOnlyIn([]byte(sent.body)); len(got) != len(localOnlyContent) {
+		t.Errorf("LM Studio was sent %d of %d pieces of local-only content, which it may have", len(got), len(localOnlyContent))
 	}
 	if ex := <-exchanges; ex.Backend != "local" || ex.Guard == nil || !ex.Guard.Scanned {
 		t.Errorf("backend %s, guard %+v", ex.Backend, ex.Guard)
