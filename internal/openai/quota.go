@@ -69,3 +69,53 @@ func QuotaFrom(h http.Header, now time.Time, model string) *anthropic.Quota {
 	}
 	return q
 }
+
+// ChatGPTQuotaPrefix begins the names of a ChatGPT plan's usage limits,
+// which the Codex backend reports to a ChatGPT sign-in (#391): its
+// five-hour limit is "chatgpt.5h", and its weekly one "chatgpt.7d".
+const ChatGPTQuotaPrefix = "chatgpt."
+
+// ChatGPTQuotaFrom reads a ChatGPT plan's usage limits from the headers
+// the Codex backend answers with (docs/research/codex-cli.md, Headers):
+// x-codex-primary-used-percent, -window-minutes, and -reset-at, a Unix
+// time, and the same for secondary. Each limit is named for its window,
+// so that the same limit keeps its name whichever of the two the backend
+// reports it as. It is nil when there are none, and reads nothing that
+// names the account.
+func ChatGPTQuotaFrom(h http.Header) *anthropic.Quota {
+	var q *anthropic.Quota
+	for _, which := range []string{"primary", "secondary"} {
+		used, err := strconv.ParseFloat(h.Get("X-Codex-"+which+"-Used-Percent"), 64)
+		if err != nil || used < 0 {
+			continue
+		}
+		minutes, err := strconv.Atoi(h.Get("X-Codex-" + which + "-Window-Minutes"))
+		if err != nil || minutes <= 0 {
+			continue
+		}
+		w := anthropic.QuotaWindow{Utilization: used / 100}
+		if used >= 100 {
+			w.Status = "rejected"
+		}
+		if at, err := strconv.ParseInt(h.Get("X-Codex-"+which+"-Reset-At"), 10, 64); err == nil && at > 0 {
+			w.Resets = time.Unix(at, 0).UTC()
+		}
+		if q == nil {
+			q = &anthropic.Quota{Windows: map[string]anthropic.QuotaWindow{}}
+		}
+		q.Windows[ChatGPTQuotaPrefix+windowName(minutes)] = w
+	}
+	return q
+}
+
+// windowName names a limit's window as Claude's are named: "5h", "7d", or
+// for a length that is neither whole days nor whole hours, "90m".
+func windowName(minutes int) string {
+	switch {
+	case minutes%(24*60) == 0:
+		return strconv.Itoa(minutes/(24*60)) + "d"
+	case minutes%60 == 0:
+		return strconv.Itoa(minutes/60) + "h"
+	}
+	return strconv.Itoa(minutes) + "m"
+}

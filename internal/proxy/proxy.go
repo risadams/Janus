@@ -280,6 +280,10 @@ type Options struct {
 	// Redactor's place: their bodies are read whole, their secrets
 	// replaced before they are sent, and put back in the answer.
 	Screen *Screen
+	// Observe, when set, gives the Observer that sums up the response to a
+	// request that is not a Messages request, for the ledger, or nil for
+	// none. The Codex CLI's turns are read this way (#391).
+	Observe func(r *http.Request, contentType string) Observer
 	// ErrorBody, when set, writes the errors janus answers with itself in
 	// the shape of the API its client speaks: OpenAI's for the Codex CLI
 	// (#388). Nil is the Anthropic API's shape. kind is an Anthropic error
@@ -405,6 +409,9 @@ const maxFailedBody = 64 << 10
 type exchangeState struct {
 	messages bool
 	keep     bool
+	// observe gives the Observer for the response, or is nil when it is
+	// not summarised.
+	observe func(contentType string) Observer
 	// screened marks a request Options.Screen checked: its answer is
 	// restored by the screen's own restorer.
 	screened       bool
@@ -582,11 +589,11 @@ func New(opts Options) http.Handler {
 				resp.Header.Set("X-Janus-Fallback", strings.Join(strings.Fields(note), " "))
 			}
 			state.responseHeader = resp.Header.Clone()
-			if state.messages || state.keep {
+			if state.observe != nil || state.keep {
 				var unsupported bool
 				state.observation, unsupported = newObservation(
-					resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), state.messages, state.keep)
-				if unsupported && state.messages {
+					resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), state.observe, state.keep)
+				if unsupported && state.observe != nil {
 					state.unread = "content-encoding " + resp.Header.Get("Content-Encoding")
 				}
 			}
@@ -684,6 +691,7 @@ func New(opts Options) http.Handler {
 		start := time.Now()
 		state := &exchangeState{
 			messages: isMessages(r),
+			observe:  observerFor(opts, r),
 			keep:     opts.KeepBodies,
 			plan:     Plan{Backend: opts.Upstream, Route: "upstream", Reason: "passthrough"},
 		}
@@ -1324,6 +1332,18 @@ func (b *cappedBuffer) snapshot() (data []byte, truncated bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return bytes.Clone(b.data), b.truncated
+}
+
+// observerFor is how a request's response is summed up: as a Messages
+// response, by Options.Observe, or not at all.
+func observerFor(opts Options, r *http.Request) func(contentType string) Observer {
+	switch {
+	case isMessages(r):
+		return messagesObserver
+	case opts.Observe == nil:
+		return nil
+	}
+	return func(contentType string) Observer { return opts.Observe(r, contentType) }
 }
 
 // errorBodyKey carries a request's error shape (Options.ErrorBody) to

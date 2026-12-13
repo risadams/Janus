@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/risadams/janus/internal/anthropic"
 	"github.com/risadams/janus/internal/guard"
 	"github.com/risadams/janus/internal/proxy"
 	"github.com/risadams/janus/internal/responses"
@@ -96,6 +97,7 @@ func Handler(opts Options) http.Handler {
 			// The ledger reads each request's body to classify it (#389).
 			KeepRequests: true,
 			Screen:       screen(opts.Redactor),
+			Observe:      observe,
 			ErrorBody:    ErrorBody,
 			Done: func(ex proxy.Exchange) {
 				ex.RequestBody = withoutInstallationID(ex.RequestBody)
@@ -131,6 +133,63 @@ func Handler(opts Options) http.Handler {
 			toChatGPT.ServeHTTP(w, r)
 		}
 	})
+}
+
+// observe sums up the answer to a turn for the ledger (#391). Other
+// requests, such as the model list, have no usage to read.
+func observe(r *http.Request, contentType string) proxy.Observer {
+	if rest, _ := route.CodexPath(r.URL.Path); r.Method != http.MethodPost || rest != "/responses" {
+		return nil
+	}
+	return observer{responses.NewObserver(contentType)}
+}
+
+// observer is a Responses observer that sums up in the ledger's terms.
+type observer struct{ *responses.Observer }
+
+func (o observer) Summary() anthropic.Summary { return summaryOf(o.Observer.Summary()) }
+
+// summaryOf is a Responses summary in the Messages API's terms, which the
+// ledger, the console, and janus stats read, mapped as the OpenAI backend
+// maps an answer for Claude Code: input counts only what was not read
+// from or written to the cache, reasoning is thinking, and OpenAI's two
+// cache lifetimes stand for Anthropic's two.
+func summaryOf(s responses.Summary) anthropic.Summary {
+	u := s.Usage
+	cacheRead, cacheWrite, write5m, write1h, reasoning := u.Cached, u.CacheWrite, u.CacheWrite30m, u.CacheWrite12h, u.Reasoning
+	out := anthropic.Summary{
+		ID: s.ID, Model: s.Model, StopReason: stopReason(s), Blocks: s.Items, Tools: s.Tools,
+		Complete: s.Complete, Malformed: s.Malformed,
+		Usage: anthropic.Usage{
+			Input: max(u.Input-u.Cached-u.CacheWrite, 0), Output: u.Output,
+			CacheRead: &cacheRead, CacheWrite: &cacheWrite, CacheWrite5m: &write5m, CacheWrite1h: &write1h, Thinking: &reasoning,
+		},
+	}
+	if e := s.Error; e != nil {
+		kind := e.Type
+		if kind == "" {
+			kind = e.Code
+		}
+		out.Error = &anthropic.APIError{Type: kind, Message: e.Message}
+	}
+	return out
+}
+
+// stopReason is how a response ended, as the Messages API says it.
+func stopReason(s responses.Summary) string {
+	switch {
+	case s.Status == "incomplete" && s.IncompleteReason == "max_output_tokens":
+		return "max_tokens"
+	case s.Status == "incomplete" && s.IncompleteReason == "content_filter":
+		return "refusal"
+	case s.Status == "incomplete":
+		return "incomplete"
+	case s.Status != "completed":
+		return ""
+	case len(s.Items) > 0 && s.Items[len(s.Items)-1] != "message" && s.Items[len(s.Items)-1] != "reasoning":
+		return "tool_use"
+	}
+	return "end_turn"
 }
 
 // screen is the guard for the Codex CLI's traffic, or nil with the guard

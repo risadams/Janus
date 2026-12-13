@@ -725,3 +725,37 @@ func TestOpenAIsLimitsAreNotedOnlyWhenNearlyUsedUp(t *testing.T) {
 		t.Errorf("notes at the limit: %q", got)
 	}
 }
+
+func TestTheCodexCLIsTurnsAreShownAsItsOwn(t *testing.T) {
+	plain := func(_ style, s string) string { return s }
+	codexTurn := func(class string) proxy.Exchange {
+		return consoleExchange(func(ex *proxy.Exchange) {
+			ex.Path, ex.Backend, ex.Duration = "/openai/v1/responses", "openai", 4200*time.Millisecond
+			ex.Header = http.Header{"Originator": {"codex_cli_rs"}, "Version": {"0.163.0"}}
+			if class == "review" {
+				ex.Header.Set("x-openai-subagent", "review")
+			}
+			ex.RequestBody = []byte(`{"model":"gpt-6.1-sol","input":"hi","client_metadata":{"x-codex-turn-metadata":"{\"request_kind\":\"turn\"}"}}`)
+			ex.Summary = &anthropic.Summary{Model: "gpt-6.1-sol", StopReason: "end_turn", Complete: true,
+				Usage: anthropic.Usage{Input: 1000, Output: 300, CacheRead: n(8000), CacheWrite: n(0)}}
+		})
+	}
+	for class, want := range map[string]string{
+		"main":   "main       gpt-6.1-sol (codex)     ✓ 4.2s    answered",
+		"review": "review     gpt-6.1-sol (codex)     ✓ 4.2s    answered",
+	} {
+		ex := codexTurn(class)
+		rec := ledger.FromExchange(ex)
+		if got := formatRequest(ex, rec, nil, ledger.DefaultPrices, plain); !strings.HasPrefix(got, want) || !strings.Contains(got, "$") {
+			t.Errorf("%s:\n got %q\nwant %q…, priced", class, got, want)
+		}
+	}
+
+	c := NewConsole(io.Discard, false, ledger.DefaultPrices)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local)
+	c.now = func() time.Time { return now }
+	notes := c.QuotaNotes(&anthropic.Quota{Windows: map[string]anthropic.QuotaWindow{"chatgpt.5h": {Utilization: 1, Status: "rejected", Resets: now.Add(time.Hour)}}})
+	if len(notes) != 1 || notes[0].text != "ChatGPT five-hour limit 100% used, resets at 13:00; ChatGPT is refusing requests until then" {
+		t.Errorf("notes %+v", notes)
+	}
+}

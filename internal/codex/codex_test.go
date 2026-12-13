@@ -457,3 +457,44 @@ func TestTheLedgerNamesTheCodexCLIAndWhatItAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestATurnsUsageAndLimitsReachTheLedger(t *testing.T) {
+	usage := "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\"}}\n\n" +
+		"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"name\":\"shell\"}}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.1-sol\",\"status\":\"completed\"," +
+		"\"output\":[{\"type\":\"reasoning\"},{\"type\":\"function_call\",\"name\":\"shell\"}]," +
+		"\"usage\":{\"input_tokens\":9000,\"input_tokens_details\":{\"cached_tokens\":8000},\"output_tokens\":300,\"output_tokens_details\":{\"reasoning_tokens\":120}}}}\n\n"
+	limits := h("x-ratelimit-limit-tokens", "1000000", "x-ratelimit-remaining-tokens", "750000", "x-ratelimit-reset-tokens", "6s",
+		"x-codex-primary-used-percent", "40", "x-codex-primary-window-minutes", "300")
+	upstream := httptest.NewServer(stream(usage, limits))
+	defer upstream.Close()
+	exchanges := make(chan proxy.Exchange, 1)
+	handler := Handler(Options{
+		OpenAI: mustURL(t, upstream.URL+"/v1"), ChatGPT: mustURL(t, upstream.URL+"/backend-api/codex"),
+		SignIn: true, Done: func(ex proxy.Exchange) { exchanges <- ex },
+	})
+	for path, quota := range map[string]string{"/openai/v1/responses": "openai.gpt-6.1-sol.tokens", "/chatgpt/backend-api/codex/responses": "chatgpt.5h"} {
+		if w := send(t, handler, http.MethodPost, path, apiKey()); w.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", path, w.Code)
+		}
+		rec := ledger.FromExchange(<-exchanges)
+		if u := rec.Usage; u == nil || u.Input != 1000 || *u.CacheRead != 8000 || u.Output != 300 || *u.Thinking != 120 {
+			t.Errorf("%s: usage %+v", path, rec.Usage)
+		}
+		if r := rec.Response; r == nil || r.Model != "gpt-6.1-sol" || r.StopReason != "tool_use" || len(r.Tools) != 1 {
+			t.Errorf("%s: response %+v", path, rec.Response)
+		}
+		if r := rec.Request; r == nil || r.Model != "gpt-6.1-sol" || r.Messages != 1 || r.Tools != 2 || !r.Stream {
+			t.Errorf("%s: request %+v", path, rec.Request)
+		}
+		if rec.Quota == nil || len(rec.Quota.Windows) != 1 {
+			t.Fatalf("%s: quota %+v", path, rec.Quota)
+		}
+		if _, ok := rec.Quota.Windows[quota]; !ok {
+			t.Errorf("%s: quota %+v, want %s", path, rec.Quota.Windows, quota)
+		}
+		if usd, unpriced := ledger.DefaultPrices.Cost(rec.Response.Model, *rec.Usage); unpriced != "" || usd <= 0 {
+			t.Errorf("%s: not priced (%s)", path, unpriced)
+		}
+	}
+}

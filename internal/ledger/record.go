@@ -369,6 +369,31 @@ func codexRequest(ex proxy.Exchange) *responses.Request {
 	return req
 }
 
+// codexRecord fills in what the ledger keeps of a request from the Codex
+// CLI (#389, #391): its version and class, what it asked for, and the
+// limits its answer reported, from the headers of whichever upstream it
+// went to: OpenAI's per-minute limits for an API key, a ChatGPT plan's for
+// a sign-in.
+func codexRecord(rec *Record, ex proxy.Exchange, rest string) {
+	req := codexRequest(ex)
+	rec.CodexCLI = route.CodexVersion(ex.Header)
+	rec.Class = string(route.ClassifyCodex(ex.Method, rest, ex.Header, req))
+	model := ""
+	if req != nil {
+		model = req.Model()
+		if rest == "/responses" {
+			rec.Request = &Request{Model: model, Stream: req.Stream(), Bytes: len(ex.RequestBody), Messages: len(req.Input()), Tools: len(req.Tools())}
+		}
+	}
+	rec.Quota = nil
+	switch ex.Backend {
+	case "openai":
+		rec.Quota = openai.QuotaFrom(ex.ResponseHeader, ex.Start.Add(ex.Duration), model)
+	case "chatgpt":
+		rec.Quota = openai.ChatGPTQuotaFrom(ex.ResponseHeader)
+	}
+}
+
 // FromExchange builds the record for one proxied request.
 func FromExchange(ex proxy.Exchange) Record {
 	rec := Record{
@@ -397,10 +422,7 @@ func FromExchange(ex proxy.Exchange) Record {
 	if rec.Stages == nil {
 		rec.Stages = []string{}
 	}
-	if rest, ok := route.CodexPath(ex.Path); ok {
-		rec.CodexCLI = route.CodexVersion(ex.Header)
-		rec.Class = string(route.ClassifyCodex(ex.Method, rest, ex.Header, codexRequest(ex)))
-	}
+
 	if route.UpstreamDown(ex.Status) {
 		rec.Limits = Limits(ex.ResponseHeader)
 	}
@@ -470,6 +492,10 @@ func FromExchange(ex proxy.Exchange) Record {
 				rec.Class = string(route.ClassifyRequest(ex.Header, req))
 			}
 		}
+	}
+
+	if rest, ok := route.CodexPath(ex.Path); ok {
+		codexRecord(&rec, ex, rest)
 	}
 
 	s := ex.Summary

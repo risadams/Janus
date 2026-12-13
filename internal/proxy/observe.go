@@ -16,7 +16,7 @@ import (
 // The copy goes to up to two places: an Observer that summarises a Messages
 // response, and a buffer that keeps the body for capture.
 type observation struct {
-	observer *anthropic.Observer
+	observer Observer
 	kept     *cappedBuffer
 
 	// For a compressed body: the copy is written into pipe, and a goroutine
@@ -37,12 +37,23 @@ type observation struct {
 // the client gets every byte the upstream sends either way.
 var maxDecompressed int64 = 256 << 20
 
+// Observer reads a copy of a response as it is relayed, and sums it up in
+// the Messages API's terms, which the ledger reads. anthropic.Observer is
+// one; Options.Observe gives one for another API.
+type Observer interface {
+	io.Writer
+	Summary() anthropic.Summary
+}
+
+// messagesObserver is the Observer for a Messages response.
+func messagesObserver(contentType string) Observer { return anthropic.NewObserver(contentType) }
+
 // newObservation sets up reading a response. unsupported is true when the
 // content encoding is one janus cannot decode: then nothing is summarised,
 // and a kept body holds the bytes as they arrived. Only gzip is supported:
 // it is what the Anthropic API sends Claude Code, and the standard library
-// has no brotli or zstd.
-func newObservation(contentType, contentEncoding string, summarise, keep bool) (o *observation, unsupported bool) {
+// has no brotli or zstd. observe, if set, gives the Observer.
+func newObservation(contentType, contentEncoding string, observe func(contentType string) Observer, keep bool) (o *observation, unsupported bool) {
 	o = &observation{}
 	if keep {
 		o.kept = &cappedBuffer{limit: maxKept}
@@ -52,8 +63,8 @@ func newObservation(contentType, contentEncoding string, summarise, keep bool) (
 	if encoding != "" && encoding != "identity" && encoding != "gzip" {
 		return o, true
 	}
-	if summarise {
-		o.observer = anthropic.NewObserver(contentType)
+	if observe != nil {
+		o.observer = observe(contentType)
 	}
 	if encoding == "gzip" {
 		pr, pw := io.Pipe()
