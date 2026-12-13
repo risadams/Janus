@@ -23,6 +23,7 @@ jobs:
           - { pkg: ./internal/guard, target: FuzzRestoreAnyCut }
           - { pkg: ./internal/guard, target: FuzzRestoreResponsesAnyCut }
           - { pkg: ./internal/guard, target: FuzzRedactResponses }
+          - { pkg: ./internal/guard, target: FuzzWithholdResponses }
           - { pkg: ./internal/guard, target: FuzzDataHeredocs }
           - { pkg: ./internal/guard, target: FuzzDataArguments }
           - { pkg: ./internal/mcp, target: FuzzServe }

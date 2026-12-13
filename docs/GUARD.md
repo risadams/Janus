@@ -405,11 +405,43 @@ secrets, as a local model is for Claude Code: only what leaves for the
 internet is guarded. If the upstream was tried first, what it was sent
 had the secrets replaced.
 
-What it does not cover yet: local-only content. The policy reads Claude
-Code's tool calls to tell what was read from a protected file, and the
-Codex CLI's tools are different, so with `guard.localOnly`, or a
-`guard.keepFrom` for `openai`, Janus sends none of the Codex CLI's
-traffic rather than send it unchecked.
+### Local-only content in the Codex CLI's traffic
+
+`guard.localOnly` covers the Codex CLI with the same paths and markers,
+read the CLI's way (#485). Its content is withheld whatever the policy's
+`action`: the CLI has no local-only route, so `local` acts as `withhold`
+for it. What is withheld:
+
+- **What a call read from a protected path.** The CLI's `exec_command`,
+  a shell call, `view_image`, and MCP and other tools have every argument
+  searched, as an unknown tool's are for Claude Code, apart from a
+  command's data (a heredoc it only writes out, a pattern it searches
+  for: [what is not a read](#what-is-not-a-read)). A command still
+  running is followed by its session: what `write_stdin` reads from it
+  later is withheld too.
+- **A patch to a protected file.** An `apply_patch` that adds, updates,
+  deletes, or moves one has its patch withheld as well as its output,
+  since the patch holds the file's lines. A patch that only mentions a
+  protected path in what it writes is not.
+- **A command you ran with `!`** that read a protected path. The CLI sends
+  it as a message, which is withheld.
+- **Anything carrying a marker**: a message, a reasoning summary, or a
+  call's output. A marker in the CLI's instructions, or in a kind of item
+  Janus does not know, cannot be withheld, so the request is refused.
+- **Lines quoting a protected file** in a call's output, by themselves,
+  in the `path:line` shape search tools print.
+
+A request the policy cannot read is refused, not sent: one that is not
+JSON, or the CLI's memory summaries, which are not Responses requests
+and whose traces of past sessions it cannot tell the sources of. With
+the policy on, the memory feature's summaries fail.
+
+`guard.keepFrom.openai` reads the CLI's requests the same way, and keeps
+what it names from OpenAI and from ChatGPT, both of the CLI's upstreams.
+A request it bars is refused; it is not handed to a local model.
+
+A local model standing in is sent the request as the CLI sent it, as it
+is for Claude Code.
 
 ## Local-only content
 
@@ -577,6 +609,9 @@ Be clear about these before relying on it.
   [What is not a read](#what-is-not-a-read)).
 - **Paths with spaces in them** are not recognised in a shell command or
   in search output. They are in a tool argument that is only the path.
+- **The Codex CLI's commands run with `tty` on** print search results
+  with the file name on a line of its own, which is not the recognised
+  shape. `exec_command` runs without a terminal unless the model asks.
 - **The system prompt and tool definitions** are not checked for markers.
   Claude Code puts `CLAUDE.md` and the like in messages, which are.
 - **Captures are not withheld.** The request as Claude Code sent it is

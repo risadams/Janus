@@ -259,6 +259,12 @@ func pathsIn(tool string, input json.RawMessage) []string {
 			args["command"] = dataArguments(dataHeredocs(command))
 		}
 	}
+	return candidatesIn(v)
+}
+
+// candidatesIn is everything in a decoded JSON value that could be a
+// path: each string, and each word of each string.
+func candidatesIn(v any) []string {
 	var out []string
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {

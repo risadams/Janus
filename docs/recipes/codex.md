@@ -89,11 +89,20 @@ Secrets in what the CLI sends are replaced with placeholders, and put
 back in what OpenAI answers, including the commands and patches it asks
 the CLI to run. [The guard](../GUARD.md#the-codex-cli) says how.
 
-**Local-only content is not covered yet.** The guard cannot yet tell
-which parts of the CLI's traffic came from a protected file. So with
-`guard.localOnly`, or a `guard.keepFrom` for `openai`, set, Janus sends
-none of the Codex CLI's requests, rather than send them unchecked. Each
-is refused with a `janus:` error saying so.
+`guard.localOnly` covers the CLI too:
+
+```json
+"guard": { "redact": true, "localOnly": { "paths": [".env*", "secrets/**"], "markers": ["COMPANY CONFIDENTIAL"] } }
+```
+
+What a command read from a protected file, a patch to one, and anything
+carrying a marker are replaced with a notice before a request leaves.
+The model is told it was withheld, and the rest of the conversation goes
+on. The CLI has no local-only route, so this is so whatever the policy's
+`action`. While it is set, the CLI's memory summaries are refused, since
+Janus cannot tell what in them came from where.
+[The guard](../GUARD.md#local-only-content-in-the-codex-clis-traffic)
+says exactly what is withheld.
 
 ## 5. A local model when the upstream can't answer
 
@@ -151,7 +160,8 @@ account need not be the one Janus uses for OpenAI.
 | `janus codex: the Codex CLI is not signed in` | Run `codex login`, or `janus codex login`, then `janus codex` again. |
 | `janus codex: codex login status did not say whether ...` | This Codex CLI reports its login in words Janus does not know. Run `codex login status` yourself, and `janus doctor` to compare its release with the tested one. |
 | A `400` saying the request's body is compressed (zstd) | The CLI was started without `janus codex`. Start it with `janus codex`, or add `-c features.enable_request_compression=false`. |
-| A `403` naming `guard.localOnly` or `guard.keepFrom.openai` | Local-only content is not covered for the Codex CLI yet (step 4). |
+| A `500` saying `guard.localOnly cannot be checked in this request` | The policy could not read it: a memory summary, or a marker in the CLI's instructions (step 4). |
+| A `500` saying `guard.keepFrom.openai keeps this from it` | The request holds something `guard.keepFrom.openai` names; it goes to neither OpenAI nor ChatGPT. |
 | Turns counted as `codex unknown` in `janus stats` | A newer Codex CLI may send requests Janus does not recognise; see `janus doctor`. |
 
 [Troubleshooting](../TROUBLESHOOTING.md) has more.

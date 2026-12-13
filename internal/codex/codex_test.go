@@ -330,19 +330,6 @@ func TestAChatGPTSignInIsRefusedUnlessTheConfigAllowsIt(t *testing.T) {
 	}
 }
 
-func TestNothingIsSentWhileTheGuardCannotCheckIt(t *testing.T) {
-	to, reached := unreached(t)
-	handler := Handler(Options{OpenAI: to, ChatGPT: to, SignIn: true, Refuse: "janus: the guard is on"})
-	for _, path := range []string{"/openai/v1/responses", "/chatgpt/backend-api/codex/responses"} {
-		if w := send(t, handler, http.MethodPost, path, apiKey()); w.Code != http.StatusForbidden {
-			t.Errorf("%s: status %d", path, w.Code)
-		}
-	}
-	if reached.Load() != 0 {
-		t.Error("a request was sent while the guard could not check it")
-	}
-}
-
 func TestAnUnreachableOpenAIIsExplainedInOpenAIsShape(t *testing.T) {
 	handler := Handler(Options{OpenAI: mustURL(t, "http://127.0.0.1:1/v1"), ChatGPT: mustURL(t, "http://127.0.0.1:1")})
 	w := send(t, handler, http.MethodPost, "/openai/v1/responses", apiKey())

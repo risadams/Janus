@@ -337,9 +337,16 @@ it sends, and the guard cannot read it. Start the CLI with `janus codex`,
 which turns compression off, or run it with
 `-c features.enable_request_compression=false`.
 
-**A `403` in the Codex CLI naming `guard.localOnly` or
-`guard.keepFrom.openai`.** The guard cannot yet find local-only content
-in the Codex CLI's traffic, so it sends none of it while either is set.
+**A `500` in the Codex CLI saying `janus: guard.localOnly cannot be
+checked in this request`.** The local-only policy could not read the
+request, so it was not sent. The Codex CLI's memory summaries are always
+refused this way while `guard.localOnly` is set; so is a request with a
+marker in its instructions. [The guard](GUARD.md#local-only-content-in-the-codex-clis-traffic)
+says why.
+
+**A `500` in the Codex CLI saying `guard.keepFrom.openai keeps this from
+it`.** The request holds something `guard.keepFrom.openai` names, and
+both of the CLI's upstreams are OpenAI's, so it was not sent.
 
 **Janus won't start: `openai.key is "env:OPENAI_API_KEY", and
 OPENAI_API_KEY is not set`.** A routing rule's `fallback` names `openai`,

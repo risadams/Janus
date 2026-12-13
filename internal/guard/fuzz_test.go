@@ -2,6 +2,7 @@ package guard
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -146,6 +147,47 @@ func FuzzRedactResponses(f *testing.F) {
 		}
 		if strings.Contains(all.String(), secret) {
 			t.Fatalf("the secret is still in the text of %q", rd.Body)
+		}
+	})
+}
+
+// FuzzWithholdResponses holds the local-only policy for the Codex CLI's
+// requests (#485) to its promises on any body: what it sends is JSON,
+// withholding again changes nothing, the same request always comes out
+// the same, and a request with nothing to withhold goes as it came.
+func FuzzWithholdResponses(f *testing.F) {
+	for _, seed := range []string{
+		`{"input":"COMPANY CONFIDENTIAL"}`,
+		`{"input":[{"type":"function_call","call_id":"c","name":"exec_command","arguments":"{\"cmd\":\"cat secrets/x\"}"},{"type":"function_call_output","call_id":"c","output":"Process running with session ID 3"},{"type":"function_call","call_id":"d","name":"write_stdin","arguments":"{\"session_id\":3}"},{"type":"function_call_output","call_id":"d","output":[{"type":"input_text","text":"x"}]}]}`,
+		`{"input":[{"type":"custom_tool_call","call_id":"p","name":"apply_patch","input":"*** Begin Patch\n*** Update File: .env\n+A=1\n*** End Patch"},{"type":"custom_tool_call_output","call_id":"p","output":"ok"}]}`,
+		`{"input":[{"role":"user","content":"<user_shell_command>\n<command>\nrg x\n</command>\nsecrets/a:1:x\n"}]}`,
+		`{"input":[{"type":"reasoning","summary":[{"type":"summary_text","text":"COMPANY CONFIDENTIAL"}]}]}`,
+		`{"input":[{"type":"function_call_output","call_id":"q","output":"secrets/a.md:2:quoted\nsrc/b:1:kept"}]}`,
+		`[]`, `{}`, ``, `{"input":[`, `{"input":null}`,
+	} {
+		f.Add([]byte(seed))
+	}
+	p, err := NewPolicy([]string{"secrets/**", ".env*"}, []string{"COMPANY CONFIDENTIAL"})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		out, withheld, err := p.WithholdResponses(body)
+		if err != nil {
+			return
+		}
+		if withheld == 0 && !bytes.Equal(out, body) {
+			t.Fatalf("nothing was withheld, but the body changed:\n%q\n%q", body, out)
+		}
+		if len(bytes.TrimSpace(out)) > 0 && !json.Valid(out) {
+			t.Fatalf("what would be sent is not JSON: %q", out)
+		}
+		again, n, err := p.WithholdResponses(out)
+		if err != nil || n != 0 || !bytes.Equal(again, out) {
+			t.Fatalf("withholding again: %d, %v:\n%q\n%q", n, err, out, again)
+		}
+		if next, _, _ := p.WithholdResponses(body); !bytes.Equal(next, out) {
+			t.Fatalf("the same request came out differently:\n%q\n%q", out, next)
 		}
 	})
 }
