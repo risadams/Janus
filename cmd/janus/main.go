@@ -298,8 +298,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		},
 	})
-	handler = codex.Route(handler, newCodex(cfg, redactor, captures != nil, func(ex proxy.Exchange) {
+	handler = codex.Route(handler, newCodex(cfg, router, redactor, captures != nil, func(ex proxy.Exchange) {
 		record(ex, led, captures, detector, console)
+		if router != nil {
+			router.Report(ex) // what the CLI's upstream and the local model did
+		}
 	}))
 	handler = withControl(handler, router)
 	if !cfg.AllowRemote {
@@ -705,11 +708,11 @@ func nextStep(cause string) string {
 // secrets replaced when the guard is on (#390). The guard cannot yet tell
 // local-only content in it, so with guard.localOnly or a keepFrom for
 // OpenAI set, none of it is sent.
-func newCodex(cfg config.Config, redactor *guard.Redactor, keepBodies bool, done func(proxy.Exchange)) http.Handler {
+func newCodex(cfg config.Config, router *route.Router, redactor *guard.Redactor, keepBodies bool, done func(proxy.Exchange)) http.Handler {
 	// Validate has already established that these parse.
 	toOpenAI, _ := url.Parse(cfg.Codex.OpenAIURL())
 	toChatGPT, _ := url.Parse(cfg.Codex.ChatGPTURL())
-	opts := codex.Options{OpenAI: toOpenAI, ChatGPT: toChatGPT, SignIn: cfg.Codex.ChatGPT, KeepBodies: keepBodies, Done: done}
+	opts := codex.Options{OpenAI: toOpenAI, ChatGPT: toChatGPT, SignIn: cfg.Codex.ChatGPT, KeepBodies: keepBodies, Done: done, Router: router}
 	if !cfg.Features.Guard {
 		return codex.Handler(opts)
 	}
@@ -730,8 +733,11 @@ func newCodex(cfg config.Config, redactor *guard.Redactor, keepBodies bool, done
 
 func scanForSecrets(detector *guard.Detector, ex proxy.Exchange) (guard.Report, bool) {
 	if _, codex := route.CodexPath(ex.Path); codex {
-		// The Codex CLI's traffic, detect only: what reached OpenAI.
-		if detector == nil || ex.Backend == "none" || len(ex.RequestBody) == 0 || ex.RequestTruncated || responses.Opaque(ex.Header.Get("Content-Encoding")) {
+		// The Codex CLI's traffic, detect only: what reached OpenAI. A
+		// turn the local model answered reached it only if OpenAI was
+		// tried first.
+		local := ex.Backend == "local" && (ex.Attempt == nil || ex.Attempt.Backend == "local")
+		if detector == nil || ex.Backend == "none" || local || len(ex.RequestBody) == 0 || ex.RequestTruncated || responses.Opaque(ex.Header.Get("Content-Encoding")) {
 			return guard.Report{}, false
 		}
 		report, err := detector.ScanResponses(ex.RequestBody)
@@ -888,7 +894,10 @@ func routingSummary(cfg config.Config) []string {
 				rest = append(rest, describeProvider(cfg, name))
 			}
 			first := "it"
-			if r.Fallback[0] == route.RouteUpstream {
+			switch {
+			case r.Client == config.ClientCodex:
+				first = "its upstream" // OpenAI or ChatGPT, whichever the CLI signed in to
+			case r.Fallback[0] == route.RouteUpstream:
 				first = "Claude"
 			}
 			target += fmt.Sprintf(", or %s if %s cannot answer", strings.Join(rest, ", then "), first)

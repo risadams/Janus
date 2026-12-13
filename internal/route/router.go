@@ -215,6 +215,9 @@ type Router struct {
 	// limits vary by model (#451), so a model failing does not take the
 	// others out.
 	openaiDown outages
+	// codexDown is the same for the Codex CLI's upstreams, one for each
+	// (#392).
+	codexDown outages
 	// resets is when each provider can be asked again, after a limit or
 	// an outage (#378).
 	resets resets
@@ -356,6 +359,10 @@ func (b *breaker) record(ok bool) {
 // Report tells the router how a finished exchange went, so that it can
 // notice the local backend failing. Call it for every exchange.
 func (r *Router) Report(ex proxy.Exchange) {
+	if _, ok := CodexPath(ex.Path); ok {
+		r.reportCodex(ex)
+		return
+	}
 	if ex.Backend == "upstream" && ex.Status > 0 && ex.Status < 400 {
 		r.down.recovered() // Claude answered
 		r.resets.answered(RouteUpstream)
@@ -1133,6 +1140,38 @@ func loadContext(local LocalModel, info backend.Model) int {
 	return load
 }
 
+// ready makes sure local model can take a request of about estimate
+// tokens, given what LM Studio said of it (info) and the context to keep
+// within (limit, zero for none known): loaded, with a context that holds
+// the request. It names the stage if it loaded the model.
+func (r *Router) ready(ctx context.Context, local LocalModel, info backend.Model, limit, estimate int) (stages []string, why *problem) {
+	if !info.Loaded {
+		// Left to itself, LM Studio would load the model for this request
+		// at a context Janus cannot see, and a request too large for it
+		// would cost the load (most of this machine's memory, for a 27B
+		// model) and then fail. So Janus loads it, at a context it chose.
+		load := loadContext(local, info)
+		if estimate > load {
+			return nil, &problem{http.StatusBadRequest, "invalid_request_error",
+				fmt.Sprintf("this request is about %d tokens, more than the %d-token context Janus loads local model %q with (set contextTokens to change that)", estimate, load, local.ID), proxy.CauseTooLarge}
+		}
+		loaded, err := r.Local.Load(ctx, local.ID, load)
+		if err != nil {
+			return nil, &problem{http.StatusBadGateway, "api_error",
+				fmt.Sprintf("LM Studio could not load local model %q with a %d-token context: %v", local.ID, load, err), proxy.CauseLoadFailed}
+		}
+		if limit == 0 || loaded.LoadedContext < limit {
+			limit = loaded.LoadedContext
+		}
+		stages = append(stages, backend.StageLoad)
+	}
+	if limit > 0 && estimate > limit {
+		return nil, &problem{http.StatusBadRequest, "invalid_request_error",
+			fmt.Sprintf("this request is about %d tokens, more than the %d-token context of local model %q", estimate, limit, local.ID), proxy.CauseTooLarge}
+	}
+	return stages, nil
+}
+
 // problem is why a request cannot go to the local model.
 type problem struct {
 	status  int
@@ -1216,31 +1255,11 @@ func (r *Router) local(ctx context.Context, req *anthropic.Request, local LocalM
 			reason = fmt.Sprintf("%s; %d of %d messages left out to fit the local model's context", reason, leftOut, total)
 		}
 	}
-	if !info.Loaded {
-		// Left to itself, LM Studio would load the model for this request
-		// at a context Janus cannot see, and a request too large for it
-		// would cost the load (most of this machine's memory, for a 27B
-		// model) and then fail. So Janus loads it, at a context it chose.
-		load := loadContext(local, info)
-		if estimate > load {
-			return proxy.Plan{}, nil, &problem{http.StatusBadRequest, "invalid_request_error",
-				fmt.Sprintf("this request is about %d tokens, more than the %d-token context Janus loads local model %q with (set contextTokens to change that)", estimate, load, local.ID), proxy.CauseTooLarge}
-		}
-		loaded, err := r.Local.Load(ctx, local.ID, load)
-		if err != nil {
-			return proxy.Plan{}, nil, &problem{http.StatusBadGateway, "api_error",
-				fmt.Sprintf("LM Studio could not load local model %q with a %d-token context: %v", local.ID, load, err), proxy.CauseLoadFailed}
-		}
-		if limit == 0 || loaded.LoadedContext < limit {
-			limit = loaded.LoadedContext
-		}
-		stages = append(stages, backend.StageLoad)
+	loaded, why := r.ready(ctx, local, info, limit, estimate)
+	if why != nil {
+		return proxy.Plan{}, nil, why
 	}
-
-	if limit > 0 && estimate > limit {
-		return proxy.Plan{}, nil, &problem{http.StatusBadRequest, "invalid_request_error",
-			fmt.Sprintf("this request is about %d tokens, more than the %d-token context of local model %q", estimate, limit, local.ID), proxy.CauseTooLarge}
-	}
+	stages = append(stages, loaded...)
 
 	return proxy.Plan{
 		Backend:       r.Local,

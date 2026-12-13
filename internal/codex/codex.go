@@ -56,6 +56,10 @@ type Options struct {
 	// request it cannot check, such as one with a compressed body, is
 	// refused.
 	Redactor *guard.Redactor
+	// Router, when set, plans the CLI's turns by its rules for the Codex
+	// CLI, so that a local model can stand in when the CLI's upstream
+	// cannot answer (#392). Nil sends every request to the upstream.
+	Router *route.Router
 	// Refuse, when set, refuses every request with this message, sending
 	// nothing: the guard fails closed when asked to keep back what it
 	// cannot yet find in the Codex CLI's traffic.
@@ -91,8 +95,10 @@ func Handler(opts Options) http.Handler {
 		done = func(proxy.Exchange) {}
 	}
 	pass := func(name, prefix string, to *url.URL) http.Handler {
+		up := &upstream{name: name, prefix: prefix, base: to}
 		return proxy.New(proxy.Options{
-			Upstream:   &upstream{name: name, prefix: prefix, base: to},
+			Upstream:   up,
+			PlanBody:   planner(opts.Router, up),
 			KeepBodies: opts.KeepBodies,
 			// The ledger reads each request's body to classify it (#389).
 			KeepRequests: true,

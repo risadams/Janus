@@ -396,6 +396,12 @@ default, which Janus cannot read; run the CLI with
 `-c features.enable_request_compression=false`. An answer OpenAI
 compresses cannot have its secrets put back, and is withheld.
 
+When LM Studio stands in for the Codex CLI's upstream
+([configuration](CONFIG.md#routing-rules)), it is sent the request with your
+secrets, as a local model is for Claude Code: only what leaves for the
+internet is guarded. If the upstream was tried first, what it was sent
+had the secrets replaced.
+
 What it does not cover yet: local-only content. The policy reads Claude
 Code's tool calls to tell what was read from a protected file, and the
 Codex CLI's tools are different, so with `guard.localOnly`, or a

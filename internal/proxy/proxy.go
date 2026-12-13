@@ -284,11 +284,28 @@ type Options struct {
 	// request that is not a Messages request, for the ledger, or nil for
 	// none. The Codex CLI's turns are read this way (#391).
 	Observe func(r *http.Request, contentType string) Observer
+	// PlanBody, when set, plans the requests of a client that does not
+	// speak the Messages API, as Plan does Messages requests: the Codex
+	// CLI's, which LM Studio can stand in for (#392). The requests it
+	// applies to are read whole before anything is sent, and a plan it
+	// gives may fall back as a Messages plan may.
+	PlanBody *BodyPlanner
 	// ErrorBody, when set, writes the errors janus answers with itself in
 	// the shape of the API its client speaks: OpenAI's for the Codex CLI
 	// (#388). Nil is the Anthropic API's shape. kind is an Anthropic error
 	// type, such as api_error, for it to map.
 	ErrorBody func(kind, message string) []byte
+}
+
+// BodyPlanner plans the requests of a client that does not speak the
+// Messages API (Options.PlanBody).
+type BodyPlanner struct {
+	// Applies reports whether a request is planned. One that is not goes
+	// to the upstream as it arrived.
+	Applies func(r *http.Request) bool
+	// Plan decides where a request goes, from its headers and its body as
+	// the client sent it. A Refusal means janus answers the client itself.
+	Plan func(ctx context.Context, header http.Header, body []byte) (Plan, *Refusal)
 }
 
 // Reply is an answer janus gives itself, with no backend asked.
@@ -414,7 +431,10 @@ type exchangeState struct {
 	observe func(contentType string) Observer
 	// screened marks a request Options.Screen checked: its answer is
 	// restored by the screen's own restorer.
-	screened       bool
+	screened bool
+	// planned marks a request Options.PlanBody planned: its plan may fall
+	// back, as a Messages request's may.
+	planned        bool
 	plan           Plan
 	observation    *observation
 	unread         string
@@ -712,8 +732,9 @@ func New(opts Options) http.Handler {
 			original    []byte        // or the whole body, read up front
 			truncated   bool
 			refusal     *Refusal
-			// inspectOnly marks a request that is read whole to be checked
-			// for secrets but is not otherwise planned or summarised.
+			// inspectOnly marks a request that is not a Messages request
+			// but is read whole: to be checked for secrets, or planned by
+			// Options.PlanBody.
 			inspectOnly bool
 		)
 		switch {
@@ -789,12 +810,15 @@ func New(opts Options) http.Handler {
 				r.Body = io.NopCloser(bytes.NewReader(send))
 				r.ContentLength = int64(len(send))
 			}
-		case opts.Screen != nil && opts.Screen.Applies(r):
-			if why := opts.Screen.Unreadable(r); why != "" {
-				state.guard = &Guard{Blocked: why}
-				refusal = &Refusal{Status: http.StatusBadRequest, Type: "invalid_request_error",
-					Message: "janus: " + why + ". It was not sent.", Route: "none", Reason: "guard: " + why + "; not sent"}
-				break
+		case opts.Screen != nil && opts.Screen.Applies(r), opts.PlanBody != nil && opts.PlanBody.Applies(r):
+			screened := opts.Screen != nil && opts.Screen.Applies(r)
+			if screened {
+				if why := opts.Screen.Unreadable(r); why != "" {
+					state.guard = &Guard{Blocked: why}
+					refusal = &Refusal{Status: http.StatusBadRequest, Type: "invalid_request_error",
+						Message: "janus: " + why + ". It was not sent.", Route: "none", Reason: "guard: " + why + "; not sent"}
+					break
+				}
 			}
 			if r.Body != nil {
 				original, truncated = readUpTo(r.Body, maxKept)
@@ -802,7 +826,23 @@ func New(opts Options) http.Handler {
 			if original == nil {
 				original = []byte{}
 			}
-			inspectOnly, state.screened = true, true
+			inspectOnly, state.screened = true, screened
+			if opts.PlanBody != nil && opts.PlanBody.Applies(r) && !truncated {
+				if plan, refused := opts.PlanBody.Plan(r.Context(), r.Header, original); refused != nil {
+					refusal = refused
+				} else {
+					state.plan, state.planned = plan, true
+					state.tried = append(state.tried, plan.PassedOver...)
+				}
+			}
+			if truncated {
+				// Too large to read whole: what was read, then the rest,
+				// sent where it was going, untouched.
+				r.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(original), r.Body), r.Body}
+			}
 		case (opts.Redactor != nil || opts.Policy != nil) && isCountTokens(r) && r.Body != nil:
 			// Token counting sends the same content upstream as the
 			// request it is counting for, so it is checked the same way.
@@ -938,7 +978,7 @@ func New(opts Options) http.Handler {
 			writeErrorFor(r, w, http.StatusInternalServerError, "api_error", fmt.Sprintf("janus: %v. The request was not sent %s.", err, where))
 		}
 
-		if state.messages && !truncated && (state.plan.Else != nil || state.plan.Fallback != nil) {
+		if (state.messages || state.planned) && !truncated && (state.plan.Else != nil || state.plan.Fallback != nil) {
 			state.resolve = func() (Plan, bool) {
 				if state.plan.Else != nil {
 					return *state.plan.Else, true

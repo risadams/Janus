@@ -391,6 +391,13 @@ follows too (`claude-code`, `codex`; `by_client` in `-json`), and the
 Codex CLI's classes are listed apart from Claude Code's, as `codex main`,
 `codex review`, and so on.
 
+A Codex CLI turn LM Studio stood in for (#392) is marked as Claude
+Code's are: `backend` is `local`; `attempt.backend` is `openai` or
+`chatgpt` when the upstream was tried and failed; `tried` has the
+upstream `passed_over` when it was waiting for a limit to reset; and
+`quota` is what the upstream's refusal said. `request.dropped` names the
+tools LM Studio was not sent.
+
 A Codex CLI turn has `request`, `response`, and `usage` as a Claude Code
 turn does, read from its Responses stream and mapped the way the OpenAI
 backend maps an answer: `input` is what was neither read from nor

@@ -1,11 +1,17 @@
 package route
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/risadams/janus/internal/backend"
 	"github.com/risadams/janus/internal/config"
+	"github.com/risadams/janus/internal/proxy"
 	"github.com/risadams/janus/internal/responses"
 )
 
@@ -141,5 +147,73 @@ func TestTheConfigAndTheRouterAgreeOnTheCodexCLIsClasses(t *testing.T) {
 	}
 	if ClientClaudeCode != config.ClientClaudeCode || ClientCodex != config.ClientCodex {
 		t.Error("route and config name the clients differently")
+	}
+}
+
+func TestTheCodexCLIsLimitsAreKeptApartFromClaudeCodes(t *testing.T) {
+	r := &Router{}
+	refused := http.Header{"Retry-After": {"3600"}}
+	if !r.leaveCodex(codexKey("openai"), http.StatusTooManyRequests, refused) {
+		t.Fatal("an hour's limit was not left at once")
+	}
+	if r.resets.out(codexKey("openai")) == "" {
+		t.Error("the Codex CLI's OpenAI limit was not kept")
+	}
+	for _, other := range []string{RouteUpstream, openaiKey("gpt-6.1-sol"), RouteOpenAI, codexKey("chatgpt")} {
+		if why := r.resets.out(other); why != "" {
+			t.Errorf("%s is out too: %s", other, why)
+		}
+	}
+	// Claude Code's OpenAI answering says nothing about the CLI's account,
+	// and the CLI's answering ends only its own limit.
+	r.Report(proxy.Exchange{Method: "POST", Path: "/v1/messages", Backend: RouteOpenAI, BackendModel: "gpt-6.1-sol", Status: 200})
+	if r.resets.out(codexKey("openai")) == "" {
+		t.Error("Claude Code's answer from OpenAI ended the Codex CLI's limit")
+	}
+	r.resets.limit(openaiKey("gpt-6.1-sol"), time.Now().Add(time.Hour), "Claude Code's")
+	r.Report(proxy.Exchange{Method: "POST", Path: CodexOpenAIPath + "/responses", Backend: "openai", Status: 200})
+	if why := r.resets.out(codexKey("openai")); why != "" {
+		t.Errorf("the CLI's answer did not end its limit: %s", why)
+	}
+	if r.resets.out(openaiKey("gpt-6.1-sol")) == "" {
+		t.Error("the CLI's answer ended Claude Code's limit")
+	}
+}
+
+func TestAChatGPTPlansResetIsReadFromItsHeaders(t *testing.T) {
+	now := time.Unix(1765650000, 0)
+	h := http.Header{}
+	h.Set("x-codex-primary-used-percent", "40")
+	h.Set("x-codex-primary-reset-at", strconv.FormatInt(now.Add(time.Hour).Unix(), 10))
+	h.Set("x-codex-secondary-used-percent", "100")
+	h.Set("x-codex-secondary-reset-at", strconv.FormatInt(now.Add(30*time.Hour).Unix(), 10))
+	if got := codexWait(h, now); got != 30*time.Hour {
+		t.Errorf("wait %s, want the used-up weekly limit's 30h", got)
+	}
+	h.Set("x-codex-secondary-used-percent", "99")
+	if got := codexWait(h, now); got != 0 {
+		t.Errorf("wait %s with no limit used up", got)
+	}
+}
+
+func TestACodexRuleStandsInOnlyForTheClassesItNames(t *testing.T) {
+	qwen := LocalModel{ID: "qwen/qwen3.8-27b"}
+	r := &Router{Rules: []Rule{
+		{Client: ClientClaudeCode, Route: RouteUpstream, Fallback: []Provider{{Name: "upstream"}, {Name: "qwen", Local: &qwen}}},
+		{Name: "reviews", Client: ClientCodex, Class: Review, Route: RouteUpstream, Fallback: []Provider{{Name: "upstream"}, {Name: "qwen", Local: &qwen}}},
+	}}
+	if !r.StandsInForCodex() {
+		t.Error("StandsInForCodex = false")
+	}
+	up := backend.NewUpstream(&url.URL{Scheme: "https", Host: "api.openai.com"}, nil)
+	adapt := func(LocalModel) (proxy.Plan, error) { return proxy.Plan{}, nil }
+	for class, wantFallback := range map[Class]bool{Review: true, Main: false} {
+		plan := r.PlanCodex(context.Background(), CodexTurn{Class: class, Upstream: up, Local: adapt})
+		if (plan.Fallback != nil) != wantFallback || plan.Backend != backend.Backend(up) {
+			t.Errorf("%s: fallback %v, backend %s, reason %q", class, plan.Fallback != nil, plan.Backend.Name(), plan.Reason)
+		}
+	}
+	if (&Router{Rules: r.Rules[:1]}).StandsInForCodex() {
+		t.Error("a rule for Claude Code stands in for the Codex CLI")
 	}
 }

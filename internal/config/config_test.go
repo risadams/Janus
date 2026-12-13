@@ -260,9 +260,26 @@ func TestValidate(t *testing.T) {
 		{"a Claude Code rule naming one of the Codex CLI's classes", func(c *Config) {
 			c.Routing = []Rule{{Class: "review", Route: "upstream"}}
 		}, `routing[0].class "review" is not one of main`},
-		{"a Codex CLI rule sending it to LM Studio", func(c *Config) {
+		{"a Codex CLI rule sending it to LM Studio first", func(c *Config) {
+			c.Local.Models = map[string]LocalModel{"janus-local": {Model: "q"}}
 			c.Routing = []Rule{{Client: "codex", Route: "local", Local: "janus-local"}}
-		}, "go only to OpenAI for now"},
+		}, `go to its own upstream first; set "route": "upstream"`},
+		{"a Codex CLI rule with LM Studio standing in", func(c *Config) {
+			c.Local.Models = map[string]LocalModel{"janus-local": {Model: "q"}}
+			c.Routing = []Rule{{Client: "codex", Route: "upstream", Fallback: []string{"upstream", "janus-local"}}}
+		}, ""},
+		{"a Codex CLI rule with OpenAI standing in", func(c *Config) {
+			c.OpenAI = OpenAI{Key: "env:OPENAI_API_KEY"}
+			c.Routing = []Rule{{Client: "codex", Route: "upstream", Fallback: []string{"upstream", "openai"}}}
+		}, `routing[0].fallback[1] "openai" is not an entry of local.models; only local models`},
+		{"a Codex CLI rule with a stand-in first", func(c *Config) {
+			c.Local.Models = map[string]LocalModel{"janus-local": {Model: "q"}}
+			c.Routing = []Rule{{Client: "codex", Route: "upstream", Fallback: []string{"janus-local", "upstream"}}}
+		}, `routing[0].fallback must start with "upstream"`},
+		{"a Codex CLI rule with a cost cap", func(c *Config) {
+			c.Local.Models = map[string]LocalModel{"janus-local": {Model: "q"}}
+			c.Routing = []Rule{{Client: "codex", Route: "upstream", Fallback: []string{"upstream", "janus-local"}, MaxUSD: 1}}
+		}, "strict, maxUsd, and ifUsageAbove do not apply"},
 		{"a client Janus does not know", func(c *Config) {
 			c.Routing = []Rule{{Client: "aider", Route: "upstream"}}
 		}, `routing[0].client "aider" is not one of claude-code, codex`},
