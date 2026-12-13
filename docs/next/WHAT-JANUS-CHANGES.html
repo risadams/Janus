@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">What Janus changes, and how to check | Janus</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" name="twitter:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" property="og:url" content="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="What Janus changes, and how to check | Janus"><meta data-rh="true" name="description" content="Janus sits between Claude Code and Anthropic. This page lists every way"><meta data-rh="true" property="og:description" content="Janus sits between Claude Code and Anthropic. This page lists every way"><link data-rh="true" rel="icon" href="/Janus/img/favicon.svg"><link data-rh="true" rel="canonical" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES" hreflang="en"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"What Janus changes","item":"https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"}]}</script><link rel="apple-touch-icon" href="/Janus/img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&amp;family=Caveat:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;display=swap"><link rel="stylesheet" href="/Janus/assets/css/styles.31295cc3.css">
-<script src="/Janus/assets/js/runtime~main.ec0e4bb2.js" defer="defer"></script>
+<script src="/Janus/assets/js/runtime~main.7a85413f.js" defer="defer"></script>
 <script src="/Janus/assets/js/main.ba9f6ce6.js" defer="defer"></script>
 </head>
 <body>
@@ -293,8 +293,9 @@ found. With more:</p>
 byte for byte, and each response comes back the same way. Janus changes
 only the path&#x27;s prefix, to the upstream&#x27;s own (<code>/openai/v1/responses</code>
 becomes <code>/v1/responses</code>), and drops hop-by-hop headers. A compressed
-(<code>zstd</code>) body goes as it came. Janus adds no header, and it never changes
-the CLI&#x27;s headers or requests to look like the official client.</p>
+(<code>zstd</code>) body goes as it came while the guard is off. Janus adds no
+header, and it never changes the CLI&#x27;s headers or requests to look like
+the official client.</p>
 <p>The one exception: <strong>a WebSocket upgrade is answered <code>426 Upgrade Required</code></strong>. The CLI then uses HTTP for the rest of the session, by
 itself. Over HTTP each request carries the whole conversation, which
 the guard and the ledger need.</p>
@@ -302,8 +303,16 @@ the guard and the ledger need.</p>
 message starting <code>janus:</code>, when:</p>
 <ul>
 <li class="">the request is on the ChatGPT path and <code>codex.chatgpt</code> is off;</li>
-<li class=""><code>features.guard</code> is on, since the guard cannot check this traffic yet.</li>
+<li class="">the guard is on and cannot check the request: its body is compressed,
+or does not read as JSON;</li>
+<li class=""><code>guard.localOnly</code>, or a <code>guard.keepFrom</code> for <code>openai</code>, is set: the guard
+cannot yet find local-only content in this traffic, so none of it is
+sent.</li>
 </ul>
+<p>With <code>guard.redact</code> on, secrets are replaced in what the Codex CLI sends
+and put back in what OpenAI answers, as for Claude Code (below): in the
+streamed text, in a call&#x27;s arguments, in a custom tool&#x27;s input, and in the
+events that carry each item whole.</p>
 <p>Captures keep each body as the CLI sent it, except that the installation
 id in its client metadata is replaced with <code>[redacted]</code> in the saved copy
 only. The Markdown render redacts the <code>Authorization</code>, <code>ChatGPT-Account-ID</code>,
