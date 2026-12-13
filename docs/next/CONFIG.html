@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Configuration | Janus</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" name="twitter:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" property="og:url" content="https://risadams.github.io/Janus/docs/next/CONFIG"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Configuration | Janus"><meta data-rh="true" name="description" content="This is the reference: every setting, what it does, and why it works the"><meta data-rh="true" property="og:description" content="This is the reference: every setting, what it does, and why it works the"><link data-rh="true" rel="icon" href="/Janus/img/favicon.svg"><link data-rh="true" rel="canonical" href="https://risadams.github.io/Janus/docs/next/CONFIG"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="en"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Configuration","item":"https://risadams.github.io/Janus/docs/next/CONFIG"}]}</script><link rel="apple-touch-icon" href="/Janus/img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&amp;family=Caveat:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;display=swap"><link rel="stylesheet" href="/Janus/assets/css/styles.31295cc3.css">
-<script src="/Janus/assets/js/runtime~main.2519df18.js" defer="defer"></script>
+<script src="/Janus/assets/js/runtime~main.448a7fc1.js" defer="defer"></script>
 <script src="/Janus/assets/js/main.ba9f6ce6.js" defer="defer"></script>
 </head>
 <body>
@@ -504,10 +504,26 @@ lists on other rules, leave it with Claude.</li>
 <p>The Codex CLI&#x27;s classes, for a rule with <code>&quot;client&quot;: &quot;codex&quot;</code>, are <code>main</code>,
 <code>subagent</code>, <code>compaction</code>, <code>review</code> (the <code>/review</code> command), <code>safety</code> (its
 automatic approval reviewer), <code>memory</code>, <code>models</code>, <code>prewarm</code>, and
-<code>unknown</code>; <a class="" href="/Janus/docs/next/LEDGER#class">the ledger</a> says how each is told. For now
-Janus sends the Codex CLI&#x27;s requests only to OpenAI, so a rule for it
-must have <code>&quot;route&quot;: &quot;upstream&quot;</code> and no <code>fallback</code>. Sending them to
-LM Studio comes later in v0.10.0.</p>
+<code>unknown</code>; <a class="" href="/Janus/docs/next/LEDGER#class">the ledger</a> says how each is told.</p>
+<p>The Codex CLI&#x27;s requests go to its own upstream, OpenAI&#x27;s API or
+ChatGPT&#x27;s, so a rule for it has <code>&quot;route&quot;: &quot;upstream&quot;</code>. With <code>features.route</code>
+on, its <code>fallback</code> can list local models after <code>&quot;upstream&quot;</code>, to stand in
+when the upstream cannot answer:</p>
+<div class="language-json codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#f0e6d2;--prism-background-color:#1a1210"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-json codeBlock_bY9V thin-scrollbar" style="color:#f0e6d2;background-color:#1a1210"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#f0e6d2"><span class="token property" style="color:#e8659a">&quot;routing&quot;</span><span class="token operator" style="color:#b183b5">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#c8b89a">[</span><span class="token plain"></span><br></div><div class="token-line" style="color:#f0e6d2"><span class="token plain">  </span><span class="token punctuation" style="color:#c8b89a">{</span><span class="token property" style="color:#e8659a">&quot;client&quot;</span><span class="token operator" style="color:#b183b5">:</span><span class="token plain"> </span><span class="token string" style="color:#5ba3b8">&quot;codex&quot;</span><span class="token punctuation" style="color:#c8b89a">,</span><span class="token plain"> </span><span class="token property" style="color:#e8659a">&quot;route&quot;</span><span class="token operator" style="color:#b183b5">:</span><span class="token plain"> </span><span class="token string" style="color:#5ba3b8">&quot;upstream&quot;</span><span class="token punctuation" style="color:#c8b89a">,</span><span class="token plain"> </span><span class="token property" style="color:#e8659a">&quot;fallback&quot;</span><span class="token operator" style="color:#b183b5">:</span><span class="token plain"> </span><span class="token punctuation" style="color:#c8b89a">[</span><span class="token string" style="color:#5ba3b8">&quot;upstream&quot;</span><span class="token punctuation" style="color:#c8b89a">,</span><span class="token plain"> </span><span class="token string" style="color:#5ba3b8">&quot;qwen&quot;</span><span class="token punctuation" style="color:#c8b89a">]</span><span class="token punctuation" style="color:#c8b89a">}</span><span class="token plain"></span><br></div><div class="token-line" style="color:#f0e6d2"><span class="token plain"></span><span class="token punctuation" style="color:#c8b89a">]</span><br></div></code></pre></div></div>
+<p>The upstream is left as Claude is (#150): at once for a limit whose reset
+is a minute or more away, from <code>Retry-After</code>, OpenAI&#x27;s
+<code>x-ratelimit-reset-*</code>, or a ChatGPT plan&#x27;s <code>x-codex-*-reset-at</code>; otherwise
+on the third failure within two minutes, the CLI retrying the ones
+before. A limit is remembered until it resets, across restarts, and until
+then every Codex CLI session goes straight to the local model. These
+limits are kept apart from Claude Code&#x27;s: the CLI&#x27;s account need not be
+the one in <code>openai.key</code>.</p>
+<p>LM Studio answers at its own <code>/v1/responses</code>. A conversation too large for
+the model&#x27;s context is not cut to fit, as Claude Code&#x27;s is: the model is
+passed over. Only local models can stand in, and <code>strict</code>, <code>maxUsd</code>, and
+<code>ifUsageAbove</code> do not apply to a rule for the Codex CLI. What Janus
+changes on the way is in
+<a class="" href="/Janus/docs/next/WHAT-JANUS-CHANGES#the-codex-clis-traffic">what Janus changes</a>.</p>
 <p><strong>A rule never fails a request.</strong> If a rule sends a request local and the
 local model cannot take it, the request goes to Claude instead and the
 ledger records why. That covers LM Studio being down, the model missing,
