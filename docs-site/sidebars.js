@@ -84,6 +84,7 @@ const sidebars = {
                 { type: 'doc', id: 'research/models', label: 'Which models do which jobs' },
                 { type: 'doc', id: 'research/delegation', label: 'Does delegating a read pay?' },
                 { type: 'doc', id: 'research/standin', label: 'The stand-in at a limit' },
+                { type: 'doc', id: 'research/triage', label: 'Choosing a conversation\'s provider' },
               ],
             },
             {
