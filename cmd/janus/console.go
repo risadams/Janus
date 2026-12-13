@@ -13,6 +13,7 @@ import (
 	"github.com/risadams/janus/internal/ledger"
 	"github.com/risadams/janus/internal/openai"
 	"github.com/risadams/janus/internal/proxy"
+	"github.com/risadams/janus/internal/route"
 )
 
 // Console is where the proxy reports, one line per request, as it works.
@@ -236,6 +237,12 @@ func limitLabel(window string) string {
 	if name := limitNames[window]; name != "" {
 		return name
 	}
+	if plan, ok := strings.CutPrefix(window, openai.ChatGPTQuotaPrefix); ok {
+		if name := limitNames[plan]; name != "" {
+			return "ChatGPT " + name
+		}
+		return "ChatGPT " + plan
+	}
 	kind := openai.QuotaKind(window)
 	if kind == "" {
 		return window
@@ -290,8 +297,11 @@ func (c *Console) QuotaNotes(q *anthropic.Quota) []note {
 		switch {
 		case win.Utilization >= 1 || win.Status == "rejected":
 			who := "Claude"
-			if strings.HasPrefix(w, "openai.") {
+			switch {
+			case strings.HasPrefix(w, "openai."):
 				who = "OpenAI"
+			case strings.HasPrefix(w, openai.ChatGPTQuotaPrefix):
+				who = "ChatGPT"
 			}
 			lvl, text = bad, text+"; "+who+" is refusing requests until then"
 		case win.Utilization >= quotaNear:
@@ -469,6 +479,10 @@ func className(class string) (string, style) {
 		return "ping", dim
 	case "status", "quota", "safety":
 		return class, dim
+	case "review":
+		return "review", cyan // the Codex CLI's /review
+	case "memory", "models", "prewarm":
+		return class, dim // the Codex CLI's background requests
 	}
 	return "other", dim
 }
@@ -497,6 +511,10 @@ func answeredBy(ex proxy.Exchange, rec ledger.Record) (who string, local bool) {
 		// No model answered: janus did, with no Anthropic account behind
 		// it (#376).
 		return "janus", false
+	}
+	if rec.Client == route.ClientCodex {
+		// The Codex CLI's own traffic, to OpenAI or ChatGPT (#391).
+		return model + " (codex)", false
 	}
 	if ex.Backend == "openai" {
 		// The model OpenAI says answered, which the ledger keeps: Claude

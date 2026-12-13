@@ -59,8 +59,8 @@ and each line starts with the time:
 
 | Column | Says |
 | --- | --- |
-| Kind | `main` for Claude Code's conversation, `subagent`, and its background requests: `status` (the one-line summary of what it is doing), `safety` (auto mode's safety classifier grading an action), `quota`, `compact`, `count` (token counts), `ping` (connectivity checks), `other` |
-| Answered by | The model, `(local)` if LM Studio answered. Requests that are not Messages show their method and path instead |
+| Kind | `main` for Claude Code's conversation, `subagent`, and its background requests: `status` (the one-line summary of what it is doing), `safety` (auto mode's safety classifier grading an action), `quota`, `compact`, `count` (token counts), `ping` (connectivity checks), `other`; for the Codex CLI also `review`, `memory`, `models`, and `prewarm` |
+| Answered by | The model, `(local)` if LM Studio answered, `(openai)` if OpenAI answered Claude Code, `(codex)` for the Codex CLI's own requests. Requests that are not Messages show their method and path instead |
 | Outcome | `✓` and how long it took, or `✗` with the status and what the error means, or `✗ refused` |
 | Stop | Why the model stopped: `answered`, `tool call`, `stopped` (a stop sequence), `max tokens`, `refused`, or `cut off` if the response ended early |
 | In | The whole prompt, and the share read from the prompt cache |
@@ -193,6 +193,15 @@ model that answered, such as `openai.gpt-6.1-sol.tokens`, each with `utilization
 (the share used), `status` `rejected` when none is left, and `resets`
 (the answer's time plus the reset OpenAI gave). `janus stats` shows the
 latest of each provider's limits together.
+
+On the Codex CLI's requests it is the limits of the account the CLI
+signed in with (#391): with an API key, OpenAI's per-minute limits as
+above, for the model the CLI asked for; with a ChatGPT sign-in, the
+plan's limits from the Codex backend's `x-codex-primary-*` and
+`x-codex-secondary-*` headers, named for their window, `chatgpt.5h` and
+`chatgpt.7d`. The console says them as it says Claude's. They are not
+used to route Claude Code's requests: the CLI's key need not be the one
+in `openai.key`.
 
 | Field | Meaning |
 | --- | --- |
@@ -377,7 +386,18 @@ By class
 ```
 
 The same breakdown follows by model and by backend, then a count of
-outcomes.
+outcomes. Once the Codex CLI has used Janus, a breakdown by client
+follows too (`claude-code`, `codex`; `by_client` in `-json`), and the
+Codex CLI's classes are listed apart from Claude Code's, as `codex main`,
+`codex review`, and so on.
+
+A Codex CLI turn has `request`, `response`, and `usage` as a Claude Code
+turn does, read from its Responses stream and mapped the way the OpenAI
+backend maps an answer: `input` is what was neither read from nor
+written to OpenAI's cache, reasoning tokens are `thinking`, and it is
+priced at OpenAI's list prices, whichever login sent it. A ChatGPT plan
+is not billed per token, so read its cost as a measure of use, as for a
+Claude subscription.
 
 - **input**, **cache write**, and **cache read** together are everything the
   model was sent. **cache hit** is the share of that read from cache.

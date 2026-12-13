@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/risadams/janus/internal/route"
 	"math"
 	"os"
 	"path/filepath"
@@ -167,6 +168,24 @@ func (r *Row) add(rec Record, prices Prices) (unpriced string) {
 	return ""
 }
 
+// clientOf is the client that sent a request. A record from before
+// clients were told apart has none, and was Claude Code's.
+func clientOf(rec Record) string {
+	if rec.Client == "" {
+		return route.ClientClaudeCode
+	}
+	return rec.Client
+}
+
+// classKey is the key a request is grouped under by class: its class,
+// with the Codex CLI's kept apart from Claude Code's of the same name.
+func classKey(rec Record) string {
+	if c := clientOf(rec); c != route.ClientClaudeCode {
+		return c + " " + rec.Class
+	}
+	return rec.Class
+}
+
 // model is the model that answered, falling back to the one asked for.
 func model(rec Record) string {
 	if rec.Response != nil && rec.Response.Model != "" {
@@ -187,6 +206,11 @@ type Report struct {
 	ByClass   []Row     `json:"by_class"`
 	ByModel   []Row     `json:"by_model"`
 	ByBackend []Row     `json:"by_backend"`
+	// ByClient splits the requests by the client that sent them:
+	// claude-code, and codex for the Codex CLI (#391). In ByClass, the
+	// Codex CLI's classes are keyed "codex main" and so on, apart from
+	// Claude Code's.
+	ByClient []Row `json:"by_client,omitempty"`
 	// Outcomes counts requests by outcome.
 	Outcomes map[string]int `json:"outcomes"`
 	// Guard totals what the search for secrets found in requests that
@@ -253,7 +277,7 @@ func Summarise(records []Record, prices Prices) Report {
 		Unpriced:      map[string]int{},
 		PricesChecked: PricesChecked,
 	}
-	byClass, byModel, byBackend := map[string]*Row{}, map[string]*Row{}, map[string]*Row{}
+	byClass, byModel, byBackend, byClient := map[string]*Row{}, map[string]*Row{}, map[string]*Row{}, map[string]*Row{}
 	group := func(rows map[string]*Row, key string) *Row {
 		if rows[key] == nil {
 			rows[key] = &Row{Key: key}
@@ -357,15 +381,16 @@ func Summarise(records []Record, prices Prices) Report {
 		if rec.Backend == "local" && !standIn {
 			rep.LocalSaving.add(rec, prices)
 		}
-		group(byClass, rec.Class).add(rec, prices)
+		group(byClass, classKey(rec)).add(rec, prices)
 		group(byBackend, rec.Backend).add(rec, prices)
+		group(byClient, clientOf(rec)).add(rec, prices)
 		addContext(contexts, rec, prices)
 		if rec.Usage != nil {
 			group(byModel, model(rec)).add(rec, prices)
 		}
 	}
 
-	rep.ByClass, rep.ByModel, rep.ByBackend = sorted(byClass), sorted(byModel), sorted(byBackend)
+	rep.ByClass, rep.ByModel, rep.ByBackend, rep.ByClient = sorted(byClass), sorted(byModel), sorted(byBackend), sorted(byClient)
 	rep.ByContext = contextRows(contexts)
 	rep.Outages = Outages(records)
 	rep.Quota = summariseQuota(records)

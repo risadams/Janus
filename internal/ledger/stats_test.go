@@ -1,9 +1,12 @@
 package ledger
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -612,6 +615,36 @@ func TestSummariseBreaksTheMainConversationDownByContextSize(t *testing.T) {
 		g := rep.ByContext[i]
 		if g.FromTokens != w.FromTokens || g.ToTokens != w.ToTokens || g.Turns != w.Turns || !near(g.CostUSD, w.CostUSD) || !near(g.MedianUSD, w.MedianUSD) {
 			t.Errorf("range %d = %+v, want %+v", i, g, w)
+		}
+	}
+}
+
+func TestStatsSplitByClient(t *testing.T) {
+	at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	usage := &Usage{Input: 100, Output: 10}
+	records := []Record{
+		{Time: at, Class: "main", Backend: "upstream", Response: &Response{Model: "claude-opus-5-5"}, Usage: usage},
+		{Time: at, Client: "claude-code", Class: "subagent", Backend: "upstream", Response: &Response{Model: "claude-opus-5-5"}, Usage: usage},
+		{Time: at, Client: "codex", Class: "main", Backend: "openai", Response: &Response{Model: "gpt-6.1-sol"}, Usage: usage},
+		{Time: at, Client: "codex", Class: "review", Backend: "chatgpt", Response: &Response{Model: "gpt-6.1-sol"}, Usage: usage},
+	}
+	rep := Summarise(records, DefaultPrices)
+	keys := func(rows []Row) (out []string) {
+		for _, r := range rows {
+			out = append(out, fmt.Sprintf("%s:%d", r.Key, r.Requests))
+		}
+		sort.Strings(out)
+		return out
+	}
+	if got := keys(rep.ByClient); !slices.Equal(got, []string{"claude-code:2", "codex:2"}) {
+		t.Errorf("by client: %v", got)
+	}
+	if got := keys(rep.ByClass); !slices.Equal(got, []string{"codex main:1", "codex review:1", "main:1", "subagent:1"}) {
+		t.Errorf("by class: %v", got)
+	}
+	for _, row := range rep.ByClient {
+		if row.CostUSD <= 0 {
+			t.Errorf("%s is not priced", row.Key)
 		}
 	}
 }

@@ -59,7 +59,7 @@ func Fetch(ctx context.Context, client *http.Client, b backend.Backend, header h
 	defer resp.Body.Close()
 
 	f := Fetched{Status: resp.StatusCode, Header: resp.Header}
-	observation, unsupported := newObservation(resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), true, false)
+	observation, unsupported := newObservation(resp.Header.Get("Content-Type"), resp.Header.Get("Content-Encoding"), messagesObserver, false)
 	var kept bytes.Buffer
 	buf := make([]byte, 32<<10)
 	for {

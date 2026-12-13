@@ -275,6 +275,9 @@ func printReport(w io.Writer, p painter, dir string, rep ledger.Report) {
 		printTable(w, "class", rep.ByClass, &rep.Total)
 		printTable(w, "model", rep.ByModel, nil)
 		printTable(w, "backend", rep.ByBackend, nil)
+		if len(rep.ByClient) > 1 {
+			printTable(w, "client", rep.ByClient, nil)
+		}
 	}
 	printDays(w, rep.ByDay)
 	printContext(w, rep.ByContext)
@@ -298,7 +301,7 @@ func printReport(w io.Writer, p painter, dir string, rep ledger.Report) {
 
 	openaiUsed := false
 	for _, row := range rep.ByBackend {
-		openaiUsed = openaiUsed || row.Key == "openai"
+		openaiUsed = openaiUsed || row.Key == "openai" || row.Key == "chatgpt"
 	}
 	if openaiUsed {
 		fmt.Fprintf(w, "\nCosts are estimates at list prices: Anthropic's as of %s, OpenAI's as of\n"+
