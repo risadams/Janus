@@ -415,6 +415,18 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: scripts/winget-manifests.sh "$VERSION" dist/checksums.txt manifests http://127.0.0.1:8902
+      # The runner's own winget (1.11) is older than the manifests' schema,
+      # which winget-pkgs' moderators want current (#478), and it fails
+      # validation for a schema it does not know. Microsoft's WinGet.Client
+      # module installs a stated winget release; both are pinned, so this
+      # check does not change under us. Raise them together with the schema
+      # in scripts/winget-manifests.sh.
+      - name: Install a winget that knows the manifests' schema
+        shell: pwsh
+        run: |
+          Install-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380 -Repository PSGallery -Scope CurrentUser -Force
+          Import-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380
+          Repair-WinGetPackageManager -Version v1.29.380 -Force
       - name: Validate and install them with winget, and run janus
         shell: pwsh
         env:
