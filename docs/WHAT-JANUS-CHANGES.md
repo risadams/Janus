@@ -173,6 +173,14 @@ becomes `/v1/responses`), and drops hop-by-hop headers. A compressed
 header, and it never changes the CLI's headers or requests to look like
 the official client.
 
+`janus codex` starts the CLI with two settings on its command line: its
+base URL, pointed at Janus, and `features.enable_request_compression=false`,
+so a ChatGPT sign-in sends its requests uncompressed, which the guard
+needs. That changes how the request is encoded, not what it says. A
+conversation stays with the client it started in: Janus never moves one
+between Claude Code and the Codex CLI, and Claude Code's rules do not
+apply to the CLI's traffic.
+
 The one exception: **a WebSocket upgrade is answered `426 Upgrade
 Required`**. The CLI then uses HTTP for the rest of the session, by
 itself. Over HTTP each request carries the whole conversation, which
