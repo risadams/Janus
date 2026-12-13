@@ -121,7 +121,7 @@ func (t *Translation) Translate(body []byte) ([]byte, func(*http.Response) error
 		return nil, nil, err
 	}
 	t.dropped = tr.Dropped
-	return tr.Body, t.b.back(t, ResponseOptions{Tools: tr.Tools, Summary: tr.Summary, scrub: t.b.key.scrub}), nil
+	return tr.Body, t.b.back(t, ResponseOptions{Tools: tr.Tools, Summary: tr.Summary, scrub: t.b.key.scrub, family: reasoningFamily(t.opts.Model)}), nil
 }
 
 // Dropped names what the request asked for that OpenAI cannot be sent

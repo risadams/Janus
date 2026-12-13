@@ -86,13 +86,16 @@ func acceptedByClaude(t *testing.T, req *anthropic.Request) {
 }
 
 // acceptedByOpenAI checks the same of a translated request: every output
-// follows its call, and nothing of Claude's signed thinking goes.
+// follows its call, reasoning goes back only as OpenAI sent it, and nothing
+// of Claude's signed thinking goes.
 func acceptedByOpenAI(t *testing.T, body []byte) {
 	t.Helper()
 	var b struct {
 		Input []struct {
-			Type   string `json:"type"`
-			CallID string `json:"call_id"`
+			Type      string `json:"type"`
+			CallID    string `json:"call_id"`
+			ID        string `json:"id"`
+			Encrypted string `json:"encrypted_content"`
 		} `json:"input"`
 	}
 	if err := json.Unmarshal(body, &b); err != nil {
@@ -108,7 +111,10 @@ func acceptedByOpenAI(t *testing.T, body []byte) {
 				t.Errorf("input[%d] answers call %q, which was never made", i, it.CallID)
 			}
 		case "reasoning":
-			t.Errorf("input[%d] is reasoning, which no translation without #410 sends", i)
+			// Only an item OpenAI sent, going back whole (#410).
+			if it.ID == "" || !strings.HasPrefix(it.Encrypted, "gAAAA") {
+				t.Errorf("input[%d] is reasoning that OpenAI did not send", i)
+			}
 		}
 	}
 	if bytes.Contains(body, []byte("EqQBClaudeSig")) || bytes.Contains(body, []byte("I should list")) {

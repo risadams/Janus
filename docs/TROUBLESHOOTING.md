@@ -305,8 +305,10 @@ on a `local-then-escalate` rule (default 120) bounds how long one attempt
 may run before Claude is asked instead.
 
 **`Invalid signature in thinking block` from Anthropic.** A conversation
-answered locally for a turn and then sent upstream carried the local
-model's unsigned thinking. Janus removes it on every path upstream
+answered locally or by OpenAI for a turn and then sent upstream carried
+thinking Anthropic did not sign: the local model's, with no signature, or
+OpenAI's reasoning, under a signature starting `janus-oai:`. Janus removes
+both on every path upstream
 (`drop_unsigned_thinking` in the ledger). If you see this error, please
 report it with the output of `janus audit <id>`: it should not happen.
 
