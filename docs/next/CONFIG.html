@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Configuration | Janus</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" name="twitter:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" property="og:url" content="https://risadams.github.io/Janus/docs/next/CONFIG"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Configuration | Janus"><meta data-rh="true" name="description" content="This is the reference: every setting, what it does, and why it works the"><meta data-rh="true" property="og:description" content="This is the reference: every setting, what it does, and why it works the"><link data-rh="true" rel="icon" href="/Janus/img/favicon.svg"><link data-rh="true" rel="canonical" href="https://risadams.github.io/Janus/docs/next/CONFIG"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="en"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Configuration","item":"https://risadams.github.io/Janus/docs/next/CONFIG"}]}</script><link rel="apple-touch-icon" href="/Janus/img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&amp;family=Caveat:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;display=swap"><link rel="stylesheet" href="/Janus/assets/css/styles.31295cc3.css">
-<script src="/Janus/assets/js/runtime~main.bdcfe89a.js" defer="defer"></script>
+<script src="/Janus/assets/js/runtime~main.ec0e4bb2.js" defer="defer"></script>
 <script src="/Janus/assets/js/main.ba9f6ce6.js" defer="defer"></script>
 </head>
 <body>
@@ -429,7 +429,11 @@ matches everything.</p>
 
 
 
-<table><thead><tr><th>Field</th><th>Matches when</th></tr></thead><tbody><tr><td><code>class</code></td><td>The request is <code>main</code>, <code>subagent</code>, <code>status</code>, <code>safety</code>, or <code>unknown</code>; see the classes below</td></tr><tr><td><code>model</code></td><td>The client asked for exactly this model</td></tr><tr><td><code>maxTokens</code></td><td>The request is estimated at no more than this many tokens</td></tr><tr><td><code>tools</code></td><td><code>true</code>: the request offers tools. <code>false</code>: it offers none.</td></tr></tbody></table>
+
+
+
+
+<table><thead><tr><th>Field</th><th>Matches when</th></tr></thead><tbody><tr><td><code>client</code></td><td>The request is from this client: <code>claude-code</code>, the default, or <code>codex</code> for the Codex CLI. A rule without <code>client</code> is Claude Code&#x27;s.</td></tr><tr><td><code>class</code></td><td>The request is <code>main</code>, <code>subagent</code>, <code>status</code>, <code>safety</code>, or <code>unknown</code>; see the classes below. For the Codex CLI, one of its classes, below.</td></tr><tr><td><code>model</code></td><td>The client asked for exactly this model</td></tr><tr><td><code>maxTokens</code></td><td>The request is estimated at no more than this many tokens</td></tr><tr><td><code>tools</code></td><td><code>true</code>: the request offers tools. <code>false</code>: it offers none.</td></tr></tbody></table>
 <p>Outcome.</p>
 
 
@@ -491,6 +495,13 @@ lists on other rules, leave it with Claude.</li>
 <li class="">Claude Code&#x27;s start-up quota check and its compaction requests are not
 <code>main</code>: only a rule without <code>class</code> matches them.</li>
 </ul>
+<p>The Codex CLI&#x27;s classes, for a rule with <code>&quot;client&quot;: &quot;codex&quot;</code>, are <code>main</code>,
+<code>subagent</code>, <code>compaction</code>, <code>review</code> (the <code>/review</code> command), <code>safety</code> (its
+automatic approval reviewer), <code>memory</code>, <code>models</code>, <code>prewarm</code>, and
+<code>unknown</code>; <a class="" href="/Janus/docs/next/LEDGER#class">the ledger</a> says how each is told. For now
+Janus sends the Codex CLI&#x27;s requests only to OpenAI, so a rule for it
+must have <code>&quot;route&quot;: &quot;upstream&quot;</code> and no <code>fallback</code>. Sending them to
+LM Studio comes later in v0.10.0.</p>
 <p><strong>A rule never fails a request.</strong> If a rule sends a request local and the
 local model cannot take it, the request goes to Claude instead and the
 ledger records why. That covers LM Studio being down, the model missing,
