@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/risadams/janus/internal/responses"
 )
 
 // ResponseOptions are what translating an answer back needs from the
@@ -39,11 +41,10 @@ type ResponseOptions struct {
 	family string
 }
 
-// Usage is OpenAI's own count for one response, for the ledger (#381).
-type Usage struct {
-	Input, Cached, CacheWrite, CacheWrite30m, CacheWrite12h int
-	Output, Reasoning                                       int
-}
+// Usage is OpenAI's own count for one response, for the ledger (#381). It
+// is the Responses API's usage, shared with the reader of the Codex CLI's
+// traffic.
+type Usage = responses.Usage
 
 // Result is what one answer came to.
 type Result struct {
@@ -69,12 +70,12 @@ var ErrBrokenStream = errors.New("openai: the stream ended before the response d
 // The Responses objects read here.
 type (
 	wireResponse struct {
-		ID                string     `json:"id"`
-		Model             string     `json:"model"`
-		Status            string     `json:"status"`
-		Output            []wireItem `json:"output"`
-		Usage             *wireUsage `json:"usage"`
-		Error             *wireError `json:"error"`
+		ID                string               `json:"id"`
+		Model             string               `json:"model"`
+		Status            string               `json:"status"`
+		Output            []wireItem           `json:"output"`
+		Usage             *responses.WireUsage `json:"usage"`
+		Error             *wireError           `json:"error"`
 		IncompleteDetails *struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
@@ -95,27 +96,7 @@ type (
 		} `json:"summary"`
 	}
 
-	wireUsage struct {
-		InputTokens        int `json:"input_tokens"`
-		InputTokensDetails struct {
-			CachedTokens            int `json:"cached_tokens"`
-			CacheWriteTokens        int `json:"cache_write_tokens"`
-			CacheWriteTokensDetails struct {
-				TTL30m int `json:"ttl_30m_tokens"`
-				TTL12h int `json:"ttl_12h_tokens"`
-			} `json:"cache_write_tokens_details"`
-		} `json:"input_tokens_details"`
-		OutputTokens        int `json:"output_tokens"`
-		OutputTokensDetails struct {
-			ReasoningTokens int `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
-	}
-
-	wireError struct {
-		Type    string `json:"type"`
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
+	wireError = responses.APIError
 
 	// event is one streaming event. Janus reads its type from the data, as
 	// the Codex CLI does, not from an SSE event: line, which OpenAI's docs
@@ -130,18 +111,6 @@ type (
 		Message     string        `json:"message"`
 	}
 )
-
-func (u *wireUsage) usage() Usage {
-	if u == nil {
-		return Usage{}
-	}
-	d := u.InputTokensDetails
-	return Usage{
-		Input: u.InputTokens, Cached: d.CachedTokens, CacheWrite: d.CacheWriteTokens,
-		CacheWrite30m: d.CacheWriteTokensDetails.TTL30m, CacheWrite12h: d.CacheWriteTokensDetails.TTL12h,
-		Output: u.OutputTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens,
-	}
-}
 
 // anthropicUsage is Anthropic's usage for OpenAI's counts. OpenAI's
 // input_tokens includes the tokens read from and written to the cache, and
@@ -158,7 +127,7 @@ type anthropicUsage struct {
 	OutputTokens int `json:"output_tokens"`
 }
 
-func (u Usage) anthropic() anthropicUsage {
+func anthropicOf(u Usage) anthropicUsage {
 	a := anthropicUsage{
 		InputTokens:              max(u.Input-u.Cached-u.CacheWrite, 0),
 		CacheCreationInputTokens: u.CacheWrite,
@@ -247,7 +216,7 @@ func TranslateResponse(body []byte, opts ResponseOptions) ([]byte, Result, error
 		Output []json.RawMessage `json:"output"`
 	}
 	_ = json.Unmarshal(body, &raw) // it parsed as a response just above
-	res := Result{Model: r.Model, Usage: r.Usage.usage()}
+	res := Result{Model: r.Model, Usage: r.Usage.Usage()}
 	if r.Status == "failed" && r.Error != nil && !policyCodes[r.Error.Code] {
 		f := classify(http.StatusInternalServerError, r.Error)
 		res.Err = &f
@@ -316,7 +285,7 @@ func TranslateResponse(body []byte, opts ResponseOptions) ([]byte, Result, error
 		StopReason   string         `json:"stop_reason"`
 		StopSequence *string        `json:"stop_sequence"`
 		Usage        anthropicUsage `json:"usage"`
-	}{messageID(r.ID), "message", "assistant", firstOf(opts.Model, r.Model), content, res.StopReason, nil, res.Usage.anthropic()})
+	}{messageID(r.ID), "message", "assistant", firstOf(opts.Model, r.Model), content, res.StopReason, nil, anthropicOf(res.Usage)})
 	if err != nil {
 		return nil, Result{}, fmt.Errorf("openai: %w", err)
 	}
@@ -542,7 +511,7 @@ func (s *streamState) finish(r *wireResponse) Result {
 	res := Result{Model: s.model}
 	status, incomplete := "completed", ""
 	if r != nil {
-		res.Usage = r.Usage.usage()
+		res.Usage = r.Usage.Usage()
 		if r.Model != "" {
 			res.Model = r.Model
 		}
@@ -554,7 +523,7 @@ func (s *streamState) finish(r *wireResponse) Result {
 	res.StopReason = stopReason(status, incomplete, s.lastIs == "function_call", s.refused)
 	s.send("message_delta", obj{"type": "message_delta",
 		"delta": obj{"stop_reason": res.StopReason, "stop_sequence": nil},
-		"usage": res.Usage.anthropic()})
+		"usage": anthropicOf(res.Usage)})
 	s.send("message_stop", obj{"type": "message_stop"})
 	return res
 }
