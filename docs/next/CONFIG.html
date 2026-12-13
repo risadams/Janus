@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Configuration | Janus</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" name="twitter:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" property="og:url" content="https://risadams.github.io/Janus/docs/next/CONFIG"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Configuration | Janus"><meta data-rh="true" name="description" content="This is the reference: every setting, what it does, and why it works the"><meta data-rh="true" property="og:description" content="This is the reference: every setting, what it does, and why it works the"><link data-rh="true" rel="icon" href="/Janus/img/favicon.svg"><link data-rh="true" rel="canonical" href="https://risadams.github.io/Janus/docs/next/CONFIG"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="en"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/CONFIG" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Configuration","item":"https://risadams.github.io/Janus/docs/next/CONFIG"}]}</script><link rel="apple-touch-icon" href="/Janus/img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&amp;family=Caveat:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;display=swap"><link rel="stylesheet" href="/Janus/assets/css/styles.31295cc3.css">
-<script src="/Janus/assets/js/runtime~main.52b434eb.js" defer="defer"></script>
+<script src="/Janus/assets/js/runtime~main.b36b485e.js" defer="defer"></script>
 <script src="/Janus/assets/js/main.48124ab3.js" defer="defer"></script>
 </head>
 <body>
@@ -303,10 +303,12 @@ reports the secrets in what it sends, and <code>guard.redact</code> replaces the
 and puts them back in the answer (<a class="" href="/Janus/docs/next/GUARD#the-codex-cli">the guard</a>).
 With the guard on, a ChatGPT sign-in&#x27;s compressed requests are refused,
 since they cannot be checked; run the CLI with
-<code>-c features.enable_request_compression=false</code>. The guard cannot yet find
-local-only content in the Codex CLI&#x27;s traffic, so with <code>guard.localOnly</code>,
-or a <code>guard.keepFrom</code> for <code>openai</code>, none of it is sent
-(<a class="" href="/Janus/docs/next/WHAT-JANUS-CHANGES#the-codex-clis-traffic">what Janus changes</a>).</p>
+<code>-c features.enable_request_compression=false</code>. <code>guard.localOnly</code> covers
+the CLI too: what it protects is replaced with a notice before a request
+leaves for OpenAI or ChatGPT, whichever <code>action</code> it has, since the CLI
+has no local-only route. A <code>guard.keepFrom</code> for <code>openai</code> keeps what it
+names from both of the CLI&#x27;s upstreams
+(<a class="" href="/Janus/docs/next/GUARD#the-codex-cli">the guard</a>).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="logs">Logs<a href="#logs" class="hash-link" aria-label="Direct link to Logs" title="Direct link to Logs" translate="no">​</a></h2>
 <p>By default the ledger and captures go to a folder per user, the same
 whichever folder Janus starts in: macOS <code>~/Library/Application Support/janus</code>, Linux <code>$XDG_STATE_HOME/janus</code> (or <code>~/.local/state/janus</code>),

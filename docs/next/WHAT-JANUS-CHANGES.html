@@ -5,7 +5,7 @@
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">What Janus changes, and how to check | Janus</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" name="twitter:image" content="https://risadams.github.io/Janus/img/social-card.png"><meta data-rh="true" property="og:url" content="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="What Janus changes, and how to check | Janus"><meta data-rh="true" name="description" content="Janus sits between Claude Code and Anthropic. This page lists every way"><meta data-rh="true" property="og:description" content="Janus sits between Claude Code and Anthropic. This page lists every way"><link data-rh="true" rel="icon" href="/Janus/img/favicon.svg"><link data-rh="true" rel="canonical" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES" hreflang="en"><link data-rh="true" rel="alternate" href="https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"What Janus changes","item":"https://risadams.github.io/Janus/docs/next/WHAT-JANUS-CHANGES"}]}</script><link rel="apple-touch-icon" href="/Janus/img/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400;1,9..144,500&amp;family=Caveat:wght@400;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Crimson+Pro:ital,wght@0,400;0,500;0,600;1,400;1,500&amp;display=swap"><link rel="stylesheet" href="/Janus/assets/css/styles.31295cc3.css">
-<script src="/Janus/assets/js/runtime~main.52b434eb.js" defer="defer"></script>
+<script src="/Janus/assets/js/runtime~main.b36b485e.js" defer="defer"></script>
 <script src="/Janus/assets/js/main.48124ab3.js" defer="defer"></script>
 </head>
 <body>
@@ -312,10 +312,20 @@ message starting <code>janus:</code>, when:</p>
 <li class="">the request is on the ChatGPT path and <code>codex.chatgpt</code> is off;</li>
 <li class="">the guard is on and cannot check the request: its body is compressed,
 or does not read as JSON;</li>
-<li class=""><code>guard.localOnly</code>, or a <code>guard.keepFrom</code> for <code>openai</code>, is set: the guard
-cannot yet find local-only content in this traffic, so none of it is
-sent.</li>
+<li class=""><code>guard.localOnly</code> is set and the request cannot be checked against
+it: a memory summary, which is not a Responses request, or a marker
+where Janus cannot withhold it (the instructions, or a kind of item it
+does not know);</li>
+<li class="">a <code>guard.keepFrom</code> for <code>openai</code> names something in the request.</li>
 </ul>
+<p>With <code>guard.localOnly</code> set, local-only content is replaced with a notice
+before a request leaves, as for Claude Code under <code>withhold</code>: a call&#x27;s
+output when the call read a protected file, a patch to a protected file
+and its output, a command you ran with <code>!</code> that read one, a text or a
+call&#x27;s output carrying a marker, and the lines of a search that quote a
+protected file. Only the items holding it are rewritten; every other
+byte is sent as the CLI sent it, and the same turn always comes out the
+same, so OpenAI&#x27;s cache still holds.</p>
 <p>With <code>guard.redact</code> on, secrets are replaced in what the Codex CLI sends
 and put back in what OpenAI answers, as for Claude Code (below): in the
 streamed text, in a call&#x27;s arguments, in a custom tool&#x27;s input, and in the
