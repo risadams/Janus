@@ -20,7 +20,7 @@ out="${3:?$usage}"
 v="${version#v}"
 base="${4:-https://github.com/risadams/Janus/releases/download/${version}}"
 id=RisAdams.Janus
-schema=1.10.0
+schema=1.28.0
 
 sum() {
   local s
@@ -86,6 +86,7 @@ PackageName: Janus
 PackageUrl: https://risadams.github.io/Janus/
 License: MIT
 LicenseUrl: https://github.com/risadams/Janus/blob/main/LICENSE
+PrivacyUrl: https://github.com/risadams/Janus/blob/main/PRIVACY.md
 ShortDescription: A local proxy for Claude Code that tracks cost and keeps secrets local.
 Description: |-
   Janus sits on your machine between Claude Code and the Anthropic API. It keeps the books on every
